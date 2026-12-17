@@ -1,0 +1,36 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index ef96f46..1a0cbe0 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -118,7 +118,6 @@ add_library(r_433 STATIC
+     output_influx.c
+     output_log.c
+     output_mqtt.c
+-    output_rtltcp.c
+     output_trigger.c
+     output_udp.c
+     pulse_analyzer.c
+diff --git a/src/r_api.c b/src/r_api.c
+index 44fc6a4..77531f0 100644
+--- a/src/r_api.c
++++ b/src/r_api.c
+@@ -1230,18 +1230,7 @@ void add_null_output(r_cfg_t *cfg, char *param)
+     list_push(&cfg->output_handler, NULL);
+ }
+ 
+-void add_rtltcp_output(r_cfg_t *cfg, char *param)
+-{
+-    char const *host = "localhost";
+-    char const *port = "1234";
+-    char const *extra = hostport_param(param, &host, &port);
+-    if (extra && *extra) {
+-        print_logf(LOG_FATAL, "rtl_tcp server", "Unknown parameters \"%s\"", extra);
+-    }
+-    print_logf(LOG_CRITICAL, "rtl_tcp server", "Starting rtl_tcp server at %s port %s", host, port);
+-
+-    list_push(&cfg->raw_handler, raw_output_rtltcp_create(host, port, extra, cfg));
+-}
++void add_rtltcp_output(r_cfg_t *cfg, char *param) { fprintf(stderr, "rtl_tcp output disabled on Android\n"); exit(1); }
+ 
+ void reopen_outputs(struct r_cfg *cfg)
+ {

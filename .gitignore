@@ -1,0 +1,17 @@
+.gradle/
+.idea/
+local.properties
+**/build/
+*.iml
+.DS_Store
+.kotlin/
+
+# Local signing, debug bridge and radio captures
+*.jks
+*.keystore
+keystore.properties
+bridge.key
+*.iq
+*.cs16
+*.cu8
+*.cf32

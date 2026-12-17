@@ -1,0 +1,37 @@
+plugins {
+    id("com.android.application") version "8.12.0"
+    id("org.jetbrains.kotlin.android") version "2.1.20"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.1.20"
+}
+android {
+    namespace = "org.plutodroid"
+    compileSdk = 36
+    ndkVersion = "28.2.13676358"
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    defaultConfig {
+        applicationId = "org.plutodroid"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 5
+        versionName = "0.3.0"
+        ndk { abiFilters += "arm64-v8a" }
+    }
+    buildFeatures { compose = true; buildConfig = true }
+    packaging.jniLibs.useLegacyPackaging = true
+    sourceSets["main"].jniLibs.srcDir("build/decoder/libs")
+}
+val decoder by tasks.registering(Exec::class) {
+    inputs.files("../tools/build-decoder.sh","../tools/disable-rtltcp-output.patch","../tools/generic-remote-timing.patch")
+    outputs.file("build/decoder/libs/arm64-v8a/librtl433.so")
+    environment("ANDROID_HOME",android.sdkDirectory)
+    commandLine("bash","../tools/build-decoder.sh")
+}
+tasks.named("preBuild") { dependsOn(decoder) }
+dependencies {
+    implementation("androidx.concurrent:concurrent-futures:1.2.0")
+    implementation(platform("androidx.compose:compose-bom:2026.03.00"))
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.compose.material3:material3:1.4.0")
+    implementation("androidx.compose.foundation:foundation:1.10.5")
+}
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }

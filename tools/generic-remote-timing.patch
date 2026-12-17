@@ -1,0 +1,40 @@
+diff --git a/include/r_device.h b/include/r_device.h
+index 42a5d5e..729abae 100644
+--- a/include/r_device.h
++++ b/include/r_device.h
+@@ -96,6 +96,7 @@ typedef struct r_device {
+     /* private for flex decoder and output callback */
+     void *decode_ctx;
+     void *output_ctx;
++    float pwm_long_min_us; ///< Optional exclusive lower bound, zero keeps the nominal tolerance.
+ } r_device;
+ 
+ #endif /* INCLUDE_R_DEVICE_H_ */
+diff --git a/src/devices/generic_remote.c b/src/devices/generic_remote.c
+index 0af4ca1..2deeb63 100644
+--- a/src/devices/generic_remote.c
++++ b/src/devices/generic_remote.c
+@@ -87,6 +87,8 @@ r_device const generic_remote = {
+         .reset_limit = 1800,
+         .sync_width  = 0,   // No sync bit used
+         .tolerance   = 200,
++        // Some 25-pulse remotes use ~1180 us marks. Keep the short and upper bounds intact.
++        .pwm_long_min_us = 1100,
+         .decode_fn   = &generic_remote_callback,
+         .fields      = output_fields,
+ };
+diff --git a/src/pulse_slicer.c b/src/pulse_slicer.c
+index 2fa3ff2..2fe3b61 100644
+--- a/src/pulse_slicer.c
++++ b/src/pulse_slicer.c
+@@ -378,7 +378,9 @@ int pulse_slicer_pwm(pulse_data_t const *pulses, r_device *device)
+         // precise
+         one_l  = s_short - s_tolerance;
+         one_u  = s_short + s_tolerance;
+-        zero_l = s_long - s_tolerance;
++        zero_l = device->pwm_long_min_us > 0
++                ? (int)(device->pwm_long_min_us * samples_per_us)
++                : s_long - s_tolerance;
+         zero_u = s_long + s_tolerance;
+         if (s_sync > 0) {
+             sync_l = s_sync - s_tolerance;

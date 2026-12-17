@@ -25,7 +25,7 @@ import androidx.core.content.ContextCompat
 import kotlin.concurrent.thread
 import kotlin.math.*
 
-private val titles = listOf("PlutoDroid", "rtl_433", "硬件测试", "设备信息", "通用扫频")
+private val titles = listOf("PlutoDroid", "rtl_433", "硬件测试", "设备信息", "通用扫频", "收音机与对讲", "信号档案", "RAW 连续录制", "信号重放与构造")
 class MainActivity : ComponentActivity() {
     private val radio by viewModels<Radio>()
     private val permission = "org.plutodroid.USB"
@@ -60,8 +60,13 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = colors) { Toolbox(radio, ::withUsb) }
         }
     }
+    override fun onPause() {
+        if(radio.owner==8) radio.stop=true
+        radio.tuner.disarm()
+        super.onPause()
+    }
     override fun onStop() {
-        if (!isChangingConfigurations) radio.stop = true
+        if (!isChangingConfigurations && radio.owner!=7) radio.stop = true
         super.onStop()
     }
     override fun onDestroy() { unregisterReceiver(receiver); super.onDestroy() }
@@ -73,7 +78,9 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val page = r.page
-    fun back() { r.page = 0 }
+    var panel by remember {mutableStateOf<RfTool?>(null)}
+    panel?.let { RfPanel(r,usb,it){panel=null} }
+    fun back() { if(page==8) r.stop=true; r.tuner.disarm(); r.page = when(page) { 6 -> r.archiveOrigin; 7 -> r.rawOrigin; 8 -> 1; else -> 0 } }
     BackHandler(page != 0) { back() }
     val save = rememberLauncherForActivityResult(CreateDocument("application/x-ndjson")) { uri ->
         if (uri != null) {
@@ -93,7 +100,13 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
     Scaffold(topBar = {
         TopAppBar(title = { Text(titles[page],fontWeight=FontWeight.SemiBold) },
             navigationIcon = { if (page != 0) TextButton(onClick = ::back) { Text("返回") } },
-            actions = { if (page == 1 && r.events.isNotEmpty()) TextButton({ save.launch("rtl433.jsonl") }) { Text("导出") } })
+            actions = {
+                val tool=rfTool(page,r.tuner.station.canTalk)
+                if(tool!=null || page==0) TextButton({
+                    r.tuner.disarm()
+                    panel=if(r.busy && (page==r.owner || page==0)) r.rf.current ?: tool ?: RfTool.RTL else tool ?: RfTool.RTL
+                },enabled=!r.rf.transmitting && !r.tuner.pressed && !(r.busy && r.owner==8)){Text("射频")}
+                if (page == 1 && r.events.isNotEmpty()) TextButton({ save.launch("rtl433.jsonl") }) { Text("导出") } })
     }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             val width = Modifier.widthIn(max=720.dp).fillMaxWidth().padding(horizontal=20.dp)
@@ -132,12 +145,12 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
                 }
                 Text("工具箱",Modifier.padding(top=12.dp),style=MaterialTheme.typography.titleMedium)
                 val descriptions = listOf("", "接收无线传感器广播，回放 IQ 文件", "检查 IIO 通信与采样吞吐量",
-                    "浏览设备、通道和硬件属性", "全频扫描、分段搜索与快速测频")
-                listOf(4,1,2,3).forEach { tool ->
-                    Surface(onClick={r.page=tool}, shape=MaterialTheme.shapes.large,color=colors.surfaceContainerLow) {
+                    "浏览设备、通道和硬件属性", "全频扫描、分段搜索与快速测频", "广播 FM、航空 AM、单边带与按键对讲", "", "锁定频点，持续保存原始 IQ")
+                listOf(5,4,1,7,2,3).forEach { tool ->
+                    Surface(onClick={if(tool==7) r.rawOrigin=0; r.page=tool}, shape=MaterialTheme.shapes.large,color=colors.surfaceContainerLow) {
                         Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
                             Surface(shape=CircleShape,color=colors.secondaryContainer) {
-                                Text(listOf("","IQ","RX","I/O","Hz")[tool],Modifier.padding(13.dp),fontFamily=FontFamily.Monospace)
+                                Text(listOf("","IQ","RX","I/O","Hz","FM","","REC")[tool],Modifier.padding(13.dp),fontFamily=FontFamily.Monospace)
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(titles[tool],style=MaterialTheme.typography.titleMedium)
@@ -147,18 +160,19 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
                         }
                     }
                 }
-                if (r.busy) Button({r.stop=true}) { Text("停止") }
+                if (r.busy) Button({r.tuner.disarm();r.stop=true}) { Text("停止") }
             } else Column(width,verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 if ((r.owner == page || r.busy) && r.status.isNotEmpty()) Surface(shape=MaterialTheme.shapes.large,color=colors.secondaryContainer) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
                         if (r.source.isNotBlank()) Text(r.source,style=MaterialTheme.typography.labelMedium)
                         Text(r.status, fontWeight=FontWeight.Medium)
                         if (r.metrics.isNotBlank()) Text(r.metrics,style=MaterialTheme.typography.bodySmall)
+                        if(r.busy) MeterLine(r)
                         if (r.busy && r.owner == 4 && r.progress > 0f) LinearProgressIndicator(progress={r.progress},modifier=Modifier.fillMaxWidth())
                         else if (r.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                 }
-                if (r.busy) Button({r.stop=true},Modifier.fillMaxWidth()) { Text("停止") }
+                if (r.busy) Button({r.tuner.disarm();r.stop=true},Modifier.fillMaxWidth()) { Text("停止") }
                 when(page) {
                     1 -> Receive(r,usb)
                     2 -> {
@@ -168,6 +182,10 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
                     }
                     3 -> Properties(r,usb)
                     4 -> FinderScreen(r,usb)
+                    5 -> TunerScreen(r,usb)
+                    6 -> ArchiveScreen(r)
+                    7 -> RawScreen(r,usb)
+                    8 -> PacketScreen(r,usb)
                 }
             }
         }
@@ -218,9 +236,14 @@ private fun Receive(r: Radio, usb: (() -> Unit) -> Unit) {
             String.format(java.util.Locale.US, "实时接收约 %.3f – %.3f MHz",center-span,center+span),
             style=MaterialTheme.typography.bodyMedium, color=MaterialTheme.colorScheme.primary)
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            Button({usb {r.decode()}},Modifier.weight(1f)) { Text("开始接收") }
-            OutlinedButton({picker.launch(arrayOf("*/*"))},Modifier.weight(1f)) { Text("导入 $format") }
+            Button({if(r.archive.location==null) r.openArchive(1) else usb {r.decode()}},Modifier.weight(1f)) { Text("开始接收") }
+            OutlinedButton({if(r.archive.location==null) r.openArchive(1) else picker.launch(arrayOf("*/*"))},Modifier.weight(1f)) { Text("导入 $format") }
         }
+    }
+    if(r.storageWarning.isNotBlank()) Text(r.storageWarning,color=MaterialTheme.colorScheme.error)
+    if(!r.busy) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+        TextButton({r.openArchive(1)}){Text("档案与录制设置")}
+        FilledTonalButton({r.openPacket()}){Text("重放与构造")}
     }
     if (settings) AlertDialog(onDismissRequest={settings=false},title={Text("接收设置")},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -240,7 +263,7 @@ private fun Receive(r: Radio, usb: (() -> Unit) -> Unit) {
                 }
             }
             Text("推荐 ±200 kHz。范围越宽，越容易受到其他信号干扰。",style=MaterialTheme.typography.bodySmall)
-            OutlinedTextField(r.gain,{r.gain=it},singleLine=true,label={Text("增益 dB · 留空自动")})
+            Text("接收增益请在右上角「射频」中设置。",style=MaterialTheme.typography.bodySmall)
             OutlinedTextField(r.protocol,{r.protocol=it},singleLine=true,label={Text("协议编号 · 留空使用默认集")})
             Text("IQ 文件格式 · 250 kS/s")
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -254,7 +277,7 @@ private fun Receive(r: Radio, usb: (() -> Unit) -> Unit) {
         Tab(raw,{raw=true},text={Text("报文  ${r.count}")})
     }
     if (r.events.isEmpty()) Text("暂无报文。可接收实时信号，或导入 250 kS/s 的交织 IQ 文件。",color=MaterialTheme.colorScheme.onSurfaceVariant)
-    if (r.count>5000) Text("仅保留最近 5000 条报文")
+    if (r.count>5000) Text("本页仅显示最近 5000 条，完整历史请查看档案")
     LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)) {
         items(if(raw) r.events else devices,key={it.seq}) { event ->
             var expanded by remember { mutableStateOf(false) }

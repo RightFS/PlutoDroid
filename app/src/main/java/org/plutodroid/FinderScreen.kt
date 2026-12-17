@@ -85,6 +85,12 @@ fun FinderScreen(r: Radio, usb: (() -> Unit) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val peak = r.latest
     val band = r.band
+    fun record(hz:Long) {
+        if(r.busy) r.stop=true
+        r.rawFrequency=dialText(hz)
+        r.rawOrigin=4
+        r.page=7
+    }
     if (picking) BandPicker(r,usb) {picking=false}
     if (!r.busy) {
         OutlinedButton({picking=true; if (r.limits==null && (r.app.pluto()!=null || (BuildConfig.DEBUG && r.app.bridgeKey().exists()))) usb {r.checkRange()}},Modifier.fillMaxWidth()) { Text("${band.label}  ·  ${band.caption()}   ▾") }
@@ -104,6 +110,11 @@ fun FinderScreen(r: Radio, usb: (() -> Unit) -> Unit) {
                         r.newOnly -> "开始后先松开按键，等待提示"
                         else -> "显示当前频谱与历史峰值"
                     })
+                    if(peak!=null && (!r.busy || r.owner==4)) {
+                        FilledTonalButton({ record(peak.hz) }) {
+                            Text(if(r.busy) "停止扫频并带入 RAW" else "用 RAW 录制此频点")
+                        }
+                    }
                     Canvas(Modifier.fillMaxWidth().height(90.dp)) {
                         for (k in 0..4) {
                             val y=size.height*k/4
@@ -146,7 +157,7 @@ fun FinderScreen(r: Radio, usb: (() -> Unit) -> Unit) {
         item {
             Text("最强频点  ${r.peaks.size}    ${r.sweepTime}",style=MaterialTheme.typography.titleMedium)
             Text(if (band.width>900000) "逐段循环扫描，短按可能漏检。请重复按键，或停止后点击「细扫」缩小范围。"
-                else "持续监听。按键后查看峰值，停止后可带入 rtl_433。",
+                else "持续监听。按键后查看峰值，可带入 rtl_433 或 RAW 录制。",
                 color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
         }
         items(r.peaks) { p ->
@@ -158,7 +169,8 @@ fun FinderScreen(r: Radio, usb: (() -> Unit) -> Unit) {
                 TextButton({
                     r.chooseBand(Band("细扫",p.hz-400000,p.hz+400000).clip(checkNotNull(r.limits)))
                 },enabled=!r.busy){Text("细扫")}
-                TextButton({r.frequency=mhz(p.hz);r.page=1},enabled=!r.busy){Text("rtl_433")}
+                TextButton({r.frequency=dialText(p.hz);r.page=1},enabled=!r.busy){Text("rtl_433")}
+                TextButton({record(p.hz)},enabled=!r.busy || r.owner==4){Text("RAW")}
             }
             HorizontalDivider()
         }

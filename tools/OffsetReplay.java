@@ -29,6 +29,7 @@ class OffsetReplay {
             raw.putShort((short)Math.round(10*(i*c-j*s)));
             raw.putShort((short)Math.round(10*(i*s+j*c)));
         }
+        if(args.length>4) Files.write(Path.of(args[4]),raw.array());
         for(int output : new int[]{250000,500000,1000000,2000000}) {
             if (rate % output != 0) continue;
             byte[] data = new Decimator(rate,output).convert(raw.array());

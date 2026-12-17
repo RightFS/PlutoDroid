@@ -26,7 +26,9 @@ class Decimator @JvmOverloads constructor(rate: Int, outputRate: Int = 250000) {
     private val ring = IntArray(256)
     private var index = 0
     private var phase = 0
-    fun convert(raw: ByteArray): ByteArray {
+    @JvmOverloads fun convert(raw: ByteArray, plutoFormat: Boolean = false): ByteArray {
+        val shift = if (plutoFormat) 15 else 11
+        val limit = if (plutoFormat) 2048 else 32768
         val out = ByteArray(raw.size / factor + 4)
         var n = 0
         for (p in raw.indices step 4) {
@@ -45,8 +47,8 @@ class Decimator @JvmOverloads constructor(rate: Int, outputRate: Int = 250000) {
                 i += ring[j] * taps[t]
                 q += ring[j+1] * taps[t]
             }
-            val re = (i shr 11).coerceIn(-32768,32767)
-            val im = (q shr 11).coerceIn(-32768,32767)
+            val re = (i shr shift).coerceIn(-limit,limit-1)
+            val im = (q shr shift).coerceIn(-limit,limit-1)
             out[n++] = re.toByte()
             out[n++] = (re shr 8).toByte()
             out[n++] = im.toByte()
@@ -59,7 +61,7 @@ class Decimator @JvmOverloads constructor(rate: Int, outputRate: Int = 250000) {
 class Decoder(context: Context, format: String, freq: Long, protocol: Int?, sampleRate: Int, emit: (String) -> Unit) : Closeable {
     private val process = ProcessBuilder(buildList {
         add(context.applicationInfo.nativeLibraryDir + "/librtl433.so")
-        addAll(listOf("-r", "$format:-", "-s", sampleRate.toString(), "-f", freq.toString(), "-F", "json", "-C", "si"))
+        addAll(listOf("-r", "$format:-", "-s", sampleRate.toString(), "-f", freq.toString(), "-F", "json", "-C", "si", "-M", "level", "-M", "time:rel"))
         if (protocol != null) addAll(listOf("-R", protocol.toString()))
     }).start()
     val input = process.outputStream

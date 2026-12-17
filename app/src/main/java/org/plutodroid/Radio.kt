@@ -30,12 +30,14 @@ class Radio(val app: Application) : AndroidViewModel(app) {
     var count by mutableIntStateOf(0)
     var frequency by mutableStateOf("433.92")
     var liveRate by mutableIntStateOf(500000)
-    var gain by mutableStateOf("")
+    val rf=RfState(app)
     var protocol by mutableStateOf("")
     @Volatile var stop = false
+    @Volatile private var disposed=false
 
     private fun runTask(action: () -> Unit) {
         if (busy) return
+        rf.begin()
         owner = page
         metrics = ""
         source = ""
@@ -45,18 +47,20 @@ class Radio(val app: Application) : AndroidViewModel(app) {
         thread {
             try {
                 action()
-                if (stop) status = "已停止"
+                if (stop) status = if(owner==7 && rawFailure.isNotEmpty()) rawFailure else "已停止"
             } catch (e: Exception) {
                 status = "操作失败 · " + (e.message ?: e.javaClass.simpleName)
                 Log.e("PlutoDroid", status, e)
             } finally {
+                rf.transmitting=false
                 busy = false
+                if(disposed) archive.close()
             }
         }
     }
     private fun hardware(action: (Iio) -> Unit) {
         app.connect().use { bus ->
-            val iio = Iio(bus)
+            val iio = Iio(bus,rf,rfTool(owner))
             nodes = iio.nodes
             details = buildMap {
                 putAll(iio.info)
@@ -73,6 +77,10 @@ class Radio(val app: Application) : AndroidViewModel(app) {
             source = if (bus is DirectUsb) "USB 直连" else "Mac 调试桥"
             action(iio)
         }
+    }
+    fun refreshRf()=runTask {
+        hardware { it.readRf() }
+        status="已读取射频参数"
     }
     fun inspect(selected: Node? = null) = runTask {
         values = emptyMap()
@@ -105,12 +113,12 @@ class Radio(val app: Application) : AndroidViewModel(app) {
             var clipped = 0L
             val start = elapsedRealtime()
             var configured = 0
-            iio.stream(null, null) { data, rate ->
+            iio.stream(null) { data, rate ->
                 configured = rate
                 for (p in data.indices step 2) {
                     val v = (data[p].toInt() and 255) or (data[p+1].toInt() shl 8)
                     if (v == 0) zero++
-                    if (v == 2047 || v == -2048) clipped++
+                    if ((v and 4095) in 2047..2048) clipped++
                 }
                 bytes += data.size
                 val ms = (elapsedRealtime() - start).coerceAtLeast(1)
@@ -121,63 +129,108 @@ class Radio(val app: Application) : AndroidViewModel(app) {
             status = if (zero == bytes/2) "警告 · 样本全零" else if (bytes/4 < configured*9L) "采集完成 · 吞吐低于配置速率" else "采集完成 · ${bytes/4} 个 IQ 样本"
         }
     }
+    val archive=Archive(app)
+    var recording by mutableStateOf(archive.mode)
+    var storageWarning by mutableStateOf("")
+    private fun showFrame(line:String):Event {
+        val event=Event(count+1,line)
+        events=listOf(event)+events.take(4999)
+        count++
+        return event
+    }
+    fun replay(entry:Entry) {
+        if(busy) return
+        page=1
+        runTask {
+            events=emptyList()
+            count=0
+            storageWarning=""
+            val s=entry.setup
+            source="历史 IQ #${entry.clip} · ${dialText(s.hz)} MHz"
+            status="重新解码中"
+            val filter=Decimator(entry.input,s.rate)
+            Decoder(app,"cs16",s.hz,s.protocol,s.rate) { line ->
+                runCatching { showFrame(line) }.onFailure { Log.e("PlutoDroid","JSON",it) }
+            }.use { decoder ->
+                archive.read(entry.clip) {
+                    decoder.input.write(filter.convert(it))
+                    !stop
+                }
+            }
+            status="回放完成 · $count 条报文 · 未重复入库"
+        }
+    }
     fun decode(uri: Uri? = null, format: String = "cs16") = runTask {
         val freq = frequency.toBigDecimal().movePointRight(6).longValueExact()
         require(freq in 1..6000000000L) { "频率超出范围" }
-        val manual = gain.takeIf { it.isNotBlank() }?.toInt()
         val proto = protocol.takeIf { it.isNotBlank() }?.toInt()
         require(proto == null || proto > 0) { "协议编号应为正整数" }
         events = emptyList()
         count = 0
         metrics = ""
         val sampleRate = if (uri == null) liveRate else 250000
-        Decoder(app, format, freq, proto, sampleRate) { line ->
-            runCatching {
-                val event = Event(count + 1, line)
-                events = listOf(event) + events.take(4999)
-                count++
-            }.onFailure { Log.e("PlutoDroid", "JSON", it) }
-        }.use { decoder ->
-            if (uri != null) {
-                source = "文件回放 · $format"
-                status = "解码中"
-                checkNotNull(app.contentResolver.openInputStream(uri)).use { input ->
-                    val buf = ByteArray(65536)
-                    while (!stop) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        decoder.input.write(buf,0,n)
-                    }
+        storageWarning=""
+        archive.prepare()
+        val mode=archive.mode
+        recording=mode
+        val setup=Setup(freq,sampleRate,null,proto,
+            if(uri==null) mode.title else "导入 $format")
+        val capture=java.util.concurrent.atomic.AtomicReference<Capture>()
+        try {
+            Decoder(app, format, freq, proto, sampleRate) { line ->
+                try {
+                    val event=showFrame(line)
+                    val seconds=event.json.optString("time").removePrefix("@").removeSuffix("s").toDoubleOrNull()
+                    if(uri!=null) archive.add(System.currentTimeMillis(),setup,sampleRate,line)
+                    else checkNotNull(capture.get()).decoded(line,seconds)
+                } catch(e:Exception) {
+                    storageWarning="报文保存失败 · ${e.message}"
+                    Log.e("PlutoDroid","archive",e)
                 }
-            } else hardware { iio ->
-                var filter: Decimator? = null
-                var samples = 0L
-                var start = 0L
-                var firstBlock = 0L
-                var nextUpdate = 0L
-                status = "等待 IQ 数据"
-                iio.stream(freq, manual, decodeRate = sampleRate) { data, rate ->
-                    if (filter == null) {
-                        filter = Decimator(rate, sampleRate)
-                        start = elapsedRealtime()
-                        firstBlock = data.size / 4L * sampleRate / rate
+            }.use { decoder ->
+                if (uri != null) {
+                    source = "文件回放 · $format"
+                    status = "解码中"
+                    checkNotNull(app.contentResolver.openInputStream(uri)).use { input ->
+                        val buf = ByteArray(65536)
+                        while (!stop) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            decoder.input.write(buf,0,n)
+                        }
                     }
-                    val iq = filter!!.convert(data)
-                    decoder.input.write(iq)
-                    samples += iq.size / 4
-                    val now = elapsedRealtime()
-                    if (now >= nextUpdate) {
-                        nextUpdate = now + 250
-                        val speed = (samples-firstBlock).coerceAtLeast(0) / (now-start).coerceAtLeast(1)
-                        status = "接收中 · $frequency MHz · ±${sampleRate/2500} kHz"
-                        val hint = if (now-start > 2500 && speed < sampleRate * 0.00093)
-                            "\n吞吐不足，可能漏报，请调低带宽" else ""
-                        metrics = "目标 ${sampleRate/1000} kS/s · 实测 $speed kS/s$hint"
+                } else hardware { iio ->
+                    var filter: Decimator? = null
+                    var samples = 0L
+                    var start = 0L
+                    var firstBlock = 0L
+                    var nextUpdate = 0L
+                    status = "等待 IQ 数据"
+                    iio.stream(freq, decodeRate = sampleRate) { data, rate ->
+                        if (filter == null) {
+                            capture.set(Capture(archive,setup,rate,mode) { storageWarning=it })
+                            filter = Decimator(rate, sampleRate)
+                            start = elapsedRealtime()
+                            firstBlock = data.size / 4L * sampleRate / rate
+                        }
+                        capture.get().push(data,rf.rx)
+                        val iq = filter!!.convert(data)
+                        decoder.input.write(iq)
+                        samples += iq.size / 4
+                        val now = elapsedRealtime()
+                        if (now >= nextUpdate) {
+                            nextUpdate = now + 250
+                            val speed = (samples-firstBlock).coerceAtLeast(0) / (now-start).coerceAtLeast(1)
+                            status = "接收中 · $frequency MHz · ±${sampleRate/2500} kHz"
+                            val hint = if (now-start > 2500 && speed < sampleRate * 0.00093)
+                                "\n吞吐不足，可能漏报，请调低带宽" else ""
+                            metrics = "目标 ${sampleRate/1000} kS/s · 实测 $speed kS/s$hint"
+                        }
+                        !stop
                     }
-                    !stop
                 }
             }
-        }
+        } finally { capture.get()?.close() }
         status = "回放完成 · $count 条报文"
     }
     var limits by mutableStateOf<LongRange?>(null)
@@ -279,5 +332,195 @@ class Radio(val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    override fun onCleared() { stop = true }
+    var txEntry by mutableStateOf<Entry?>(null)
+    var offlineResult by mutableStateOf("")
+    fun openPacket(entry:Entry?=null) {
+        if(busy) return
+        txEntry=entry
+        offlineResult=""
+        status=""
+        metrics=""
+        page=8
+    }
+    fun previewPacket(plan:Transmission)=runTask {
+        status="本机试解码 · 不发射"
+        offlineResult=""
+        var frames=0
+        val result=StringBuilder()
+        val rate=minOf(plan.rate,2000000)
+        val output=if(plan.rate%rate==0)rate else 500000
+        val filter=if(output!=plan.rate) Decimator(plan.rate,output) else null
+        Decoder(app,"cs16",plan.hz,null,output) { line ->
+            if(frames++<4) result.appendLine(line)
+        }.use { decoder ->
+            plan.withInput(archive) { input ->
+                while(!stop) {
+                    val block=input.next() ?: break
+                    if(filter==null) decoder.input.write(block)
+                    else {
+                        // Decimator consumes right-aligned signed 12-bit components.
+                        for(i in block.indices step 2) {
+                            val v=((block[i].toInt() and 255) or (block[i+1].toInt() shl 8)) shr 4
+                            block[i]=v.toByte()
+                            block[i+1]=(v shr 8).toByte()
+                        }
+                        decoder.input.write(filter.convert(block))
+                    }
+                }
+            }
+            decoder.input.write(ByteArray(output/5))
+        }
+        status="本机试解码 · $frames 条报文 · 未发射"
+        offlineResult=if(frames==0) "默认协议集未识别该波形。请检查编码、前导、时序和校验位。" else result.toString()
+    }
+    fun sendOnce(plan:Transmission) {
+        if(page!=8 || busy) return
+        runTask {
+            require(packetChannel(plan.hz))
+            offlineResult=""
+            val limit=elapsedRealtime()+15000L
+            fun active()=!stop && !disposed && page==8 && elapsedRealtime()<limit
+            plan.withInput(archive) { input ->
+                if(!active()) return@withInput
+                hardware { iio ->
+                    val phy=iio.nodes.first { it.name=="ad9361-phy" }
+                    val dac=iio.nodes.first { it.name=="cf-ad9361-dds-core-lpc" }
+                    val limits=frequencyLimits(iio.attr(phy,"OUTPUT altvoltage1 frequency_available"))
+                    require(plan.hz in limits) { "设备不支持此发射频率" }
+                    status="准备单次发送 · ${dialText(plan.hz)} MHz"
+                    iio.readRf()
+                    iio.sendPacket(phy,dac,plan.hz,plan.rate,plan.gain,::active,{
+                        rf.current=RfTool.DATA
+                        rf.transmitting=true
+                        rf.tx=plan.gain
+                        status="发送中 · ${dialText(plan.hz)} MHz · ${plan.gain} dB"
+                    },input)
+                    if(!stop) {
+                        check(active() && input.delivered==plan.count) { "发送超时或未完成" }
+                        status="已提交 ${plan.count} 对 IQ · 发射参数已恢复"
+                    }
+                }
+            }
+        }
+    }
+
+    var archiveOrigin=1
+    fun openArchive(from:Int) {
+        archiveOrigin=from
+        page=6
+    }
+    var rawOrigin=0
+    var rawFrequency by mutableStateOf("433.92")
+    var rawRate by mutableIntStateOf(500000)
+    var rawRolling by mutableStateOf(false)
+    @Volatile var rawFailure=""
+    fun startRaw() {
+        if(busy) return
+        val hz=runCatching { dialHz(rawFrequency) }.getOrNull()
+        if(hz==null || hz<=0 || hz>6000000000L) {
+            owner=7
+            status="请输入有效的中心频率"
+            metrics=""
+            return
+        }
+        val rate=rawRate
+        val rolling=rawRolling
+        val service=android.content.Intent(app,RawService::class.java)
+        rawFailure=""
+        RawService.active=this
+        try {
+            app.startForegroundService(service)
+        } catch(e:Exception) {
+            RawService.active=null
+            owner=7
+            metrics=""
+            status="无法启动录制 · ${e.message}"
+            return
+        }
+        runTask {
+            try {
+                archive.prepare()
+                val session=java.text.SimpleDateFormat("MMdd-HHmmss",java.util.Locale.US).format(java.util.Date())
+                hardware { iio ->
+                    val range=iio.rxLimits()
+                    limits=range
+                    require(hz in range) { "该板可调范围 ${dialText(range.first)}–${dialText(range.last)} MHz" }
+                    var recorder:RawWriter?=null
+                    var samples=0L
+                    var start=0L
+                    var next=0L
+                    var slow=false
+                    try {
+                        iio.raw(hz,rate) { data,input,actual ->
+                            if(stop) return@raw false
+                            if(recorder==null) {
+                                val setup=Setup(actual,minOf(rate,2000000),null,null,"RAW $session")
+                                recorder=RawWriter(archive,setup,input,rolling)
+                                start=elapsedRealtime()
+                                source+=" · RAW $session"
+                            }
+                            if(!recorder!!.offer(data,rf.rx)) return@raw false
+                            samples+=data.size/4
+                            val now=elapsedRealtime()
+                            if(now>=next) {
+                                next=now+300
+                                val elapsed=now-start
+                                val speed=(samples-data.size/4)*1000.0/maxOf(1L,elapsed)
+                                if(elapsed>2000 && speed<input*.95) slow=true
+                                status="RAW 录制中 · ${dialText(actual)} MHz"
+                                metrics="%.1f 秒 · 已写 %.2f MB · %d kS/s".format(elapsed/1000.0,recorder!!.samples*3e-6,input/1000)+
+                                    if(elapsed>2000 && speed<input*.95) "\n吞吐偏低，可能丢样，建议降低采样率" else ""
+                            }
+                            !stop
+                        }
+                    } finally { recorder?.close() }
+                    val failure=recorder?.failure.orEmpty()
+                    samples=recorder?.samples ?: 0L
+                    if(failure.isNotEmpty()) status=failure.replace("已暂停","录制停止")
+                    metrics="本次共写入 %.2f MB · ${samples} 对 IQ".format(samples*3e-6)+
+                        if(slow) "\n录制期间吞吐偏低，可能丢样" else ""
+                }
+            } finally {
+                RawService.active=null
+                app.stopService(service)
+            }
+        }
+    }
+
+    val tuner = Tuner(app)
+    fun scanFm() = runTask {
+        tuner.disarm()
+        tuner.candidates=emptyList()
+        hardware { iio ->
+            val range=iio.rxLimits()
+            val channels=(875..1080).map { it*100000L }.filter { it in range }
+            require(channels.isNotEmpty()) { "该板无法直收 FM 广播段" }
+            val results=mutableListOf<Pair<Long,Float>>()
+            iio.scanFm(channels) { data,rate,index ->
+                val iq=if(rate==500000) data else Decimator(rate,500000).convert(data,true)
+                val score=Modem.score(iq)
+                if (score>0) {
+                    results.add(channels[index] to score)
+                    val chosen=mutableListOf<Long>()
+                    for((f,_) in results.sortedByDescending { it.second })
+                        if(chosen.none { kotlin.math.abs(it-f)<200000 }) chosen.add(f)
+                    tuner.candidates=chosen
+                }
+                status="FM 搜台 · ${dialText(channels[index])} MHz · ${index+1}/${channels.size}"
+                !stop
+            }
+            status="搜台结束 · ${tuner.candidates.size} 个候选频点"
+        }
+    }
+    fun listen() = runTask {
+        hardware { iio ->
+            tuner.run(iio,{stop}) { status=it }
+        }
+    }
+    override fun onCleared() {
+        disposed=true
+        tuner.disarm()
+        stop=true
+        if(!busy) archive.close()
+    }
 }

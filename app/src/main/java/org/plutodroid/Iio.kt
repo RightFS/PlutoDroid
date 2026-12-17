@@ -9,7 +9,7 @@ data class Node(val name: String, val id: String, val attrs: MutableList<String>
                 val formats: MutableMap<Int, String> = mutableMapOf())
 
 // IIOD text protocol over the first USB endpoint pair. Reads may cross USB packet boundaries.
-class Iio(private val bus: Transport) {
+class Iio(private val bus: Transport,val rf:RfState,var tool:RfTool?) : TxPort {
     private val buffer = ByteArray(if (bus is DirectUsb) 16384 else 132096)
     private var pos = 0
     private var end = 0
@@ -90,21 +90,69 @@ class Iio(private val bus: Transport) {
         bus.send(raw)
         check(number() == raw.size)
     }
+    override fun attr(node: Node, path: String) = read(node,path)
+    override fun setAttr(node: Node, path: String, value: String) = write(node,path,value)
+    override fun command(line: String): Int {
+        send(line)
+        return number()
+    }
+    override fun sendIq(data: ByteArray) {
+        // The Android bulk endpoint and the debug bridge both support 16 KiB transfers.
+        for (off in data.indices step 16384)
+            bus.send(data.copyOfRange(off,min(off+16384,data.size)))
+        number()
+    }
+
     private val loAttr = "OUTPUT altvoltage0 frequency"
     fun rxLimits(): LongRange {
         val phy = nodes.first { it.name == "ad9361-phy" }
         return frequencyLimits(read(phy, "${loAttr}_available"))
     }
 
-    fun stream(frequency: Long?, gain: Int?, decodeRate: Int = 250000, block: (ByteArray, Int) -> Boolean) =
-        receive(frequency, gain, decodeRate, null) { data, rate, _, _ -> block(data, rate) }
+    fun readRf() {
+        val phy=nodes.first { it.name=="ad9361-phy" }
+        rf.caps=RfCaps(gainRange(phy,RX_GAIN),gainRange(phy,TX_GAIN),
+            gainModes.keys.intersect(attr(phy,"${RX_MODE}_available").split(' ').toSet()).toList(),attr(phy,loAttr).toLong())
+        rf.rx=Readback(attr(phy,RX_MODE),readGain(phy,RX_GAIN))
+        rf.tx=readGain(phy,TX_GAIN)
+    }
+
+    fun stream(frequency: Long?, decodeRate: Int = 250000, block: (ByteArray, Int) -> Boolean) =
+        receive(frequency, decodeRate, null) { data, rate, _, _ -> block(data, rate) }
+
+    fun raw(hz:Long,rate:Int,block:(ByteArray,Int,Long)->Boolean) =
+        receive(hz,rate,null,rawMode=true) { data,input,_,actual -> block(data,input,actual) }
 
     fun sweep(plan: SweepPlan, block: (ByteArray, Int, Long) -> Boolean) =
-        receive(plan.centers.first(), null, plan.rate, plan) { data, _, step, actual -> block(data, step, actual) }
+        receive(plan.centers.first(), plan.rate, plan) { data, _, step, actual -> block(data, step, actual) }
 
-    private fun receive(frequency: Long?, gain: Int?, decodeRate: Int, sweep: SweepPlan?,
+    fun scanFm(channels: List<Long>, block: (ByteArray, Int, Int) -> Boolean) =
+        receive(channels.first(),500000,null,channels) { data, rate, index, _ ->
+            block(data,rate,index) && index < channels.lastIndex
+        }
+
+    private fun receive(frequency: Long?, decodeRate: Int, sweep: SweepPlan?,
+                        centers: List<Long>? = sweep?.centers,
+                        rawMode:Boolean = false,
                         block: (ByteArray, Int, Int, Long) -> Boolean) {
         val phy = nodes.first { it.name == "ad9361-phy" }
+        val selected=checkNotNull(tool)
+        readRf()
+        val initial=checkNotNull(rf.rx)
+        val meter=ClipMeter()
+        var applied:RfProfile?=null
+        var poll=0L
+        var changed=false
+        fun applyProfile(hz:Long) {
+            val profile=rf[selected]
+            val settings=if(profile.mode=="keep" && changed) profile.copy(mode=initial.mode,rx=initial.gain) else profile
+            if(settings.mode!="keep") changed=true
+            rf.caps=rf.caps.copy(rx=gainRange(phy,RX_GAIN),hz=hz)
+            rf.rx=applyRx(phy,settings,rf.caps)
+            applied=profile
+        }
+        rf.current=selected
+        rf.transmitting=false
         val rx = nodes.first { it.name == "cf-ad9361-lpc" }
         check((0..1).all { rx.formats[it] == "le:S12/16>>0" }) { "未支持的采样格式 ${rx.formats}" }
         val rateAttr = "INPUT voltage0 sampling_frequency"
@@ -117,6 +165,7 @@ class Iio(private val bus: Transport) {
         val streamRate = when {
             frequency == null -> originalRx
             sweep != null -> sweep.rate
+            rawMode && decodeRate>=4000000 -> decodeRate
             supportsDiv8 -> maxOf(500000, decodeRate)
             decodeRate <= 500000 -> 2500000
             decodeRate == 1000000 -> 3000000
@@ -138,36 +187,57 @@ class Iio(private val bus: Transport) {
         }
         try {
             if (frequency != null) {
-                if (sweep != null) restore[loAttr] = read(phy, loAttr)
+                if (centers != null) restore[loAttr] = read(phy, loAttr)
                 set(loAttr, frequency.toString())
-                val phyRate = if (sweep == null && supportsDiv8) streamRate * 8 else streamRate
+                val phyRate = if (sweep == null && supportsDiv8 && !(rawMode && decodeRate>=4000000)) streamRate * 8 else streamRate
                 set(rateAttr, phyRate.toString())
                 if (read(rx, rateAttr).toInt() != streamRate) {
                     restoreDivider = true
                     write(rx, rateAttr, streamRate.toString())
                 }
                 set("INPUT voltage0 rf_bandwidth", if (sweep != null) streamRate.toString() else maxOf(1000000,decodeRate*2).toString())
-                set("INPUT voltage0 gain_control_mode", if (gain == null) "slow_attack" else "manual")
-                if (gain != null) set("INPUT voltage0 hardwaregain", gain.toString())
                 actual = readTuned(frequency)
             }
+            if(frequency==null) actual=rf.caps.hz
+            applyProfile(actual)
             val rate = read(rx, rateAttr).toInt()
             check(rate == streamRate) { "需要 $streamRate S/s，设备实际返回 $rate S/s" }
-            val count = sweep?.centers?.size ?: 1
+            val count = centers?.size ?: 1
             var step = 0
             var more: Boolean
             do {
                 if (step != 0) {
-                    val target = sweep!!.centers[step % count]
+                    val target = centers!![step % count]
                     write(phy, loAttr, target.toString())
                     actual = readTuned(target)
+                    if(rf[selected].mode=="manual") {
+                        val range=gainRange(phy,RX_GAIN)
+                        val current=rf[selected]
+                        val target=range.snap(current.rx)
+                        if(readGain(phy,RX_GAIN)!=target) {
+                            setAttr(phy,RX_GAIN,dbText(target))
+                            check(readGain(phy,RX_GAIN)==target) { "调谐后增益读回不一致" }
+                        }
+                        rf.caps=rf.caps.copy(rx=range,hz=actual)
+                        rf.rx=Readback("manual",target,!range.accepts(current.rx))
+                    }
                 }
                 // Reopen after each retune to avoid attributing queued IQ to the next window.
                 send("OPEN ${rx.id} 32768 00000003")
                 number()
                 try {
                     do {
-                        more = block(readBlock(rx), rate, step, actual)
+                        val data=readBlock(rx)
+                        meter.feed(data)
+                        val now=android.os.SystemClock.elapsedRealtime()
+                        if(now>=poll) {
+                            poll=now+650
+                            rf.meter=meter.take()
+                            rf.rx=checkNotNull(rf.rx).copy(gain=readGain(phy,RX_GAIN))
+                            if(actual!=rf.caps.hz) rf.caps=rf.caps.copy(rx=gainRange(phy,RX_GAIN),hz=actual)
+                        }
+                        more = block(data, rate, step, actual)
+                        if(more && applied!=rf[selected]) applyProfile(actual)
                     } while (more && count == 1)
                 } finally {
                     send("CLOSE ${rx.id}")
@@ -186,6 +256,15 @@ class Iio(private val bus: Transport) {
                 write(rx, rateAttr, originalRx.toString())
                 check(read(rx,rateAttr).toInt() == originalRx)
             }.isSuccess
+            // Restore gain only after the original LO is back, since the table depends on frequency.
+            if(changed) {
+                if(attr(phy,RX_MODE)!=initial.mode) setAttr(phy,RX_MODE,initial.mode)
+                check(attr(phy,RX_MODE)==initial.mode) { "恢复 RX 增益模式失败" }
+                if(initial.mode=="manual") {
+                    setAttr(phy,RX_GAIN,dbText(initial.gain))
+                    check(readGain(phy,RX_GAIN)==initial.gain) { "恢复 RX 增益失败" }
+                }
+            }
             check(rxRestored) { "FPGA 采样率恢复失败" }
             check(failed.isEmpty()) { "恢复失败 ${failed.map { it.key }}" }
         }

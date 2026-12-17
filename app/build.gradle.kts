@@ -10,15 +10,17 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     defaultConfig {
         applicationId = "org.plutodroid"
+        testInstrumentationRunner = "org.plutodroid.ArchiveCheck"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.3.0"
+        versionCode = 10
+        versionName = "0.8.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildFeatures { compose = true; buildConfig = true }
     packaging.jniLibs.useLegacyPackaging = true
     sourceSets["main"].jniLibs.srcDir("build/decoder/libs")
+    sourceSets["main"].jniLibs.srcDir("build/audio")
 }
 val decoder by tasks.registering(Exec::class) {
     inputs.files("../tools/build-decoder.sh","../tools/disable-rtltcp-output.patch","../tools/generic-remote-timing.patch")
@@ -35,3 +37,11 @@ dependencies {
     implementation("androidx.compose.foundation:foundation:1.10.5")
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+val audioDsp by tasks.registering(Exec::class) {
+    inputs.dir("src/main/cpp")
+    inputs.file("../tools/build-audio.sh")
+    outputs.file("build/audio/arm64-v8a/libplutoaudio.so")
+    environment("ANDROID_HOME",android.sdkDirectory)
+    commandLine("bash","../tools/build-audio.sh")
+}
+tasks.named("preBuild") { dependsOn(audioDsp) }

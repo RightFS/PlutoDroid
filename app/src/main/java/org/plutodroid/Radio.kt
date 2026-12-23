@@ -404,8 +404,17 @@ class Radio(val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    var labOrigin=0
+    var labEntry by mutableStateOf<Entry?>(null)
+    fun openLab(entry:Entry) {
+        if(archiveOrigin!=9) labOrigin=6
+        labEntry=entry
+        page=9
+    }
+
     var archiveOrigin=1
     fun openArchive(from:Int) {
+        if(from==9) labOrigin=0
         archiveOrigin=from
         page=6
     }

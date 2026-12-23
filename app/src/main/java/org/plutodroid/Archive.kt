@@ -226,11 +226,14 @@ class Archive(private val context:Context, private val name:String="signals") :
             action(PacketInput(DataInputStream(file.buffered(192000)),true,count))
         }
     }
-    fun read(id:Long,consume:(ByteArray)->Boolean) {
+    fun read(id:Long,start:Long=0,count:Int?=null,consume:(ByteArray)->Boolean) {
         val uri=checkNotNull(files[id]){"IQ 文件不可用"}
         input(uri).use { file ->
             val stream=DataInputStream(file.buffered())
-            var left=file.channel.size()/3*3
+            val samples=file.channel.size()/3
+            require(start in 0..samples && (count==null || count.toLong() in 0..samples-start)) { "IQ 片段长度已变化" }
+            if(start>0) file.channel.position(start*3)
+            var left=(count?.toLong() ?: (samples-start))*3
             val packed=ByteArray(32768*3)
             while(left>0) {
                 val n=minOf(left,packed.size.toLong()).toInt()

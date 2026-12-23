@@ -1,6 +1,6 @@
 # PlutoDroid
 
-Android 原生 PlutoSDR 工具箱 · 0.8.0 · GPL-2.0-or-later
+Android 原生 PlutoSDR 工具箱 · 0.9.0 · GPL-2.0-or-later
 
 [首页](docs/home.png) · [设备树](docs/device.png) · [硬件测试](docs/test.png) · [实时接收](docs/live.png) · [样本回放](docs/replay.png)
 
@@ -50,6 +50,17 @@ rtl_433 默认监听 433.92 MHz，接收设置中可改频率和单个协议编�
 - 估算按目标采样率计算。部分固件缺少八倍抽取，实际输入速率可能更高。文件按实测硬件调谐值和输入采样率标记。出现吞吐偏低提示时可能有采样缺口。固定窗口不能完整捕获跨窗口跳频。
 - 共用信号档案目录和 IQ 配额。RAW 默认不覆盖旧片段，空间或配额不足时停止。需要长录时先在「查看 IQ 片段与存储设置」调整上限。手动开启循环覆盖将按时间清理所有未收藏 IQ，包括其他会话。
 - 录制时使用前台服务保持 USB 采集，支持锁屏。请在应用或通知中停止后再拔线。系统终止进程、设备掉线或供电不足都会中断录制。每约 10 秒一段，按同一个 RAW 开始时间标记，可在档案中导出 CS16 或尝试离线解码。4 MS/s 输入仅在离线解码时降至 2 MS/s，原始文件保留完整输入。此功能不发射信号。
+
+## 信号实验室
+
+从首页打开「信号实验室 → 选择档案」，点一段 RAW 或智能录制的 IQ。也可以从「信号档案」打开 IQ 或有关联 IQ 的报文，点「在信号实验室分析」。已清理或只有报文的记录无法还原波形。分析离线进行，只读内置共享目录，不需要连接 SDR。
+
+点按图表移动游标，以游标为中心逐级放大 4 倍。前移、后移每次移动半个窗口。四页共用同一时间范围，按原始输入采样率计算，放大时直接定位到原文件的对应样本。
+
+- **示波器**显示 I/Q 原始计数、包络和相邻样本的相位差频偏。概览保留每列极值，频偏按列做矢量平均。信号很弱时频偏读数不可靠。
+- **瀑布图**上方为峰值保持，下方横轴为频率，时间向下。使用 Hann 窗和 512 点复数 FFT，不足 512 点时补零。整窗最多抽取 1536 帧，每行保留各频点最大值。短突发可能落在抽样间隙，可先从包络定位再放大。
+- **脉冲**遍历整个窗口，把功率分组平滑，自动估计门限，也可手动调整。统计高低电平时长的主要分组，最多保留前 20000 个脉冲。短于两个分析步长的高电平会被过滤。
+- **协议**根据电平差和频偏分布提示可能的 OOK / ASK 或双频信号。仅对幅度脉冲尝试 PWM 和 PPM 分帧，比较候选位串、十六进制、重复次数和差异位。双频峰只提示频偏，不解码 FSK。候选可能包含同步或结束脉冲，不能据此确定协议。
 
 ## rtl_433 信号档案
 
@@ -122,6 +133,7 @@ python3 -m venv /tmp/plutodroid-venv
 ```sh
 c++ -O3 -std=c++17 tools/CheckAudio.cpp -o /tmp/pluto-audio-test && /tmp/pluto-audio-test
 java -cp "app/build/tmp/kotlin-classes/debug:$(find ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.1.20 -name '*.jar' | head -1)" tools/CheckDecimator.java
+java -cp "app/build/tmp/kotlin-classes/debug:$(find ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.1.20 -name '*.jar' | head -1)" tools/CheckLab.java
 java -cp "app/build/tmp/kotlin-classes/debug:$(find ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.1.20 -name '*.jar' | head -1)" tools/CheckTalk.java
 ```
 - 尚待 Android 实机验证 USB 授权、直接 bulk 传输、供电与热拔插。当前仅适配 0456:b673、AD9361 IIO 设备命名和 le:S12/16>>0 双通道 IQ。计划与已实现范围见 [设计文档](DESIGN.md)。

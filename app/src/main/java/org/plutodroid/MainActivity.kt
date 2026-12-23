@@ -25,7 +25,7 @@ import androidx.core.content.ContextCompat
 import kotlin.concurrent.thread
 import kotlin.math.*
 
-private val titles = listOf("PlutoDroid", "rtl_433", "硬件测试", "设备信息", "通用扫频", "收音机与对讲", "信号档案", "RAW 连续录制", "信号重放与构造")
+private val titles = listOf("PlutoDroid", "rtl_433", "硬件测试", "设备信息", "通用扫频", "收音机与对讲", "信号档案", "RAW 连续录制", "信号重放与构造", "信号实验室")
 class MainActivity : ComponentActivity() {
     private val radio by viewModels<Radio>()
     private val permission = "org.plutodroid.USB"
@@ -80,7 +80,7 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
     val page = r.page
     var panel by remember {mutableStateOf<RfTool?>(null)}
     panel?.let { RfPanel(r,usb,it){panel=null} }
-    fun back() { if(page==8) r.stop=true; r.tuner.disarm(); r.page = when(page) { 6 -> r.archiveOrigin; 7 -> r.rawOrigin; 8 -> 1; else -> 0 } }
+    fun back() { if(page==8) r.stop=true; r.tuner.disarm(); r.page = when(page) { 6 -> r.archiveOrigin; 7 -> r.rawOrigin; 8 -> 1; 9 -> r.labOrigin; else -> 0 } }
     BackHandler(page != 0) { back() }
     val save = rememberLauncherForActivityResult(CreateDocument("application/x-ndjson")) { uri ->
         if (uri != null) {
@@ -145,12 +145,12 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
                 }
                 Text("工具箱",Modifier.padding(top=12.dp),style=MaterialTheme.typography.titleMedium)
                 val descriptions = listOf("", "接收无线传感器广播，回放 IQ 文件", "检查 IIO 通信与采样吞吐量",
-                    "浏览设备、通道和硬件属性", "全频扫描、分段搜索与快速测频", "广播 FM、航空 AM、单边带与按键对讲", "", "锁定频点，持续保存原始 IQ")
-                listOf(5,4,1,7,2,3).forEach { tool ->
-                    Surface(onClick={if(tool==7) r.rawOrigin=0; r.page=tool}, shape=MaterialTheme.shapes.large,color=colors.surfaceContainerLow) {
+                    "浏览设备、通道和硬件属性", "全频扫描、分段搜索与快速测频", "广播 FM、航空 AM、单边带与按键对讲", "", "锁定频点，持续保存原始 IQ", "", "查看 IQ 波形、频谱瀑布与脉冲编码")
+                listOf(5,4,1,7,9,2,3).forEach { tool ->
+                    Surface(onClick={if(tool==9) r.labOrigin=0; if(tool==7) r.rawOrigin=0; r.page=tool}, shape=MaterialTheme.shapes.large,color=colors.surfaceContainerLow) {
                         Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
                             Surface(shape=CircleShape,color=colors.secondaryContainer) {
-                                Text(listOf("","IQ","RX","I/O","Hz","FM","","REC")[tool],Modifier.padding(13.dp),fontFamily=FontFamily.Monospace)
+                                Text(listOf("","IQ","RX","I/O","Hz","FM","","REC","","DSP")[tool],Modifier.padding(13.dp),fontFamily=FontFamily.Monospace)
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(titles[tool],style=MaterialTheme.typography.titleMedium)
@@ -186,6 +186,7 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
                     6 -> ArchiveScreen(r)
                     7 -> RawScreen(r,usb)
                     8 -> PacketScreen(r,usb)
+                    9 -> LabScreen(r)
                 }
             }
         }

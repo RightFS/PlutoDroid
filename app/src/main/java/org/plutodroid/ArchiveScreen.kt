@@ -58,7 +58,7 @@ private fun Options(r:Radio,used:Long,close:()->Unit,save:(Recording,Long)->Unit
 @Composable
 fun ArchiveScreen(r:Radio) {
     val db=r.archive
-    var clips by remember { mutableStateOf(r.archiveOrigin==7 || r.archiveOrigin==8) }
+    var clips by remember { mutableStateOf(r.archiveOrigin==7 || r.archiveOrigin==8 || r.archiveOrigin==9) }
     var stars by remember { mutableStateOf(false) }
     var page by remember { mutableIntStateOf(0) }
     var revision by remember { mutableIntStateOf(0) }
@@ -147,6 +147,7 @@ fun ArchiveScreen(r:Radio) {
                 if(item.level!=null) Text("触发块峰值 ${item.level} dBFS")
                 if(item.bytes>0) {
                     Text("IQ #${item.clip} · ${size(item.bytes)} · %.3f 秒".format(item.bytes/3.0/item.input))
+                    Button({selection=null;r.openLab(item)},Modifier.fillMaxWidth()){Text("在信号实验室分析")}
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         Button({selection=null;r.replay(item)}){Text("重新解码")}
                         OutlinedButton({iqExport.launch("pluto_${item.clip}_${s.hz}Hz_${item.input}Sps.cs16")}){Text("导出 IQ")}
@@ -185,7 +186,7 @@ fun ArchiveScreen(r:Radio) {
     LazyColumn(state=list,verticalArrangement=Arrangement.spacedBy(8.dp)) {
         items(h.items,key={it.id}) { e ->
             val json=remember(e.id){e.json?.let { runCatching { JSONObject(it) }.getOrNull() }}
-            Card(onClick={selection=e}) {
+            Card(onClick={if(r.archiveOrigin==9 && e.bytes>0) r.openLab(e) else selection=e}) {
                 Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                     val label=if(json!=null) json.optString("model","未知型号")+" · "+json.optString("id","—") else "IQ #${e.id} · ${size(e.bytes)}"
                     Text((if(e.star)"★ " else "")+label,style=MaterialTheme.typography.titleMedium)

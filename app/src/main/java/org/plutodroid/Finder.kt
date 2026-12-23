@@ -18,8 +18,7 @@ class Finder @JvmOverloads constructor(private var lo: Long, private val thresho
     private val re = DoubleArray(N)
     private val im = DoubleArray(N)
     private val window = DoubleArray(N) { 0.5 - 0.5*cos(2*PI*it/N) }
-    private val cosTable = DoubleArray(N/2) { cos(2*PI*it/N) }
-    private val sinTable = DoubleArray(N/2) { -sin(2*PI*it/N) }
+    private val fft = ComplexFft(N)
     private val reversed = IntArray(N) { Integer.reverse(it) ushr (32 - N.countTrailingZeroBits()) }
     private val powers = DoubleArray(N)
     private val found = HashMap<Int,Peak>()
@@ -60,27 +59,7 @@ class Finder @JvmOverloads constructor(private var lo: Long, private val thresho
     }
 
     private fun analyze() {
-        var half = 1
-        while (half < N) {
-            val step = N / (2*half)
-            var start = 0
-            while (start < N) {
-                for (k in 0 until half) {
-                    val a = start + k
-                    val b = a + half
-                    val c = cosTable[k*step]
-                    val s = sinTable[k*step]
-                    val x = re[b]*c - im[b]*s
-                    val y = re[b]*s + im[b]*c
-                    re[b] = re[a]-x
-                    im[b] = im[a]-y
-                    re[a] += x
-                    im[a] += y
-                }
-                start += 2*half
-            }
-            half *= 2
-        }
+        fft.transform(re,im)
         frames++
         // Two passes give a trimmed estimate without sorting or allocating per frame.
         var sum = 0.0
@@ -132,5 +111,34 @@ class Finder @JvmOverloads constructor(private var lo: Long, private val thresho
         display.fill(0f)
         strongest = null
         return result
+    }
+}
+
+// In-place radix-2 FFT. Input must already be in bit-reversed order.
+class ComplexFft(private val N:Int) {
+    private val cosTable = DoubleArray(N/2) { cos(2*PI*it/N) }
+    private val sinTable = DoubleArray(N/2) { -sin(2*PI*it/N) }
+    fun transform(re:DoubleArray,im:DoubleArray) {
+        var half = 1
+        while (half < N) {
+            val step = N / (2*half)
+            var start = 0
+            while (start < N) {
+                for (k in 0 until half) {
+                    val a = start + k
+                    val b = a + half
+                    val c = cosTable[k*step]
+                    val s = sinTable[k*step]
+                    val x = re[b]*c - im[b]*s
+                    val y = re[b]*s + im[b]*c
+                    re[b] = re[a]-x
+                    im[b] = im[a]-y
+                    re[a] += x
+                    im[a] += y
+                }
+                start += 2*half
+            }
+            half *= 2
+        }
     }
 }

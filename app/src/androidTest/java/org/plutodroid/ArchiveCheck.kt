@@ -16,7 +16,7 @@ class ArchiveCheck:Instrumentation() {
         val result=Bundle()
         try {
             verify()
-            result.putString("stream","PASS archive, IQ slice, packet loopback, replay, trigger, continuous, quota, restart, RF profiles and clipping")
+            result.putString("stream","PASS archive, lab window, IQ slice, packet loopback, replay, trigger, continuous, quota, restart, RF profiles and clipping")
             finish(-1,result)
         } catch(t:Throwable) {
             result.putString("stream",t.stackTraceToString())
@@ -95,6 +95,19 @@ class ArchiveCheck:Instrumentation() {
                 db.export(exported)
                 check(exported.toString().lines().contains(first))
                 check(event.bytes>0 && rows.all { it.clip==event.clip })
+                // Verify a non-aligned window across the 32768-sample block boundary.
+                val prefix=java.io.ByteArrayOutputStream()
+                db.read(event.clip) { prefix.write(it); prefix.size()<65536*4 }
+                val window=java.io.ByteArrayOutputStream()
+                val lab=Lab(33001,event.input)
+                db.read(event.clip,31999,33001) {
+                    window.write(it)
+                    lab.feed(it)
+                    true
+                }
+                lab.finish()
+                check(window.toByteArray().contentEquals(prefix.toByteArray().copyOfRange(31999*4,65000*4)))
+                check(runCatching { db.read(event.clip,event.bytes/3,1){true} }.isFailure)
                 val slice=Transmission(event.setup.hz,-60.0,event,1,count=16001)
                 slice.withInput(db) { input ->
                     val expected=ByteArray(64004)

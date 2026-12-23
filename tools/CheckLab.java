@@ -40,10 +40,22 @@ class CheckLab {
         check(p.getEdges().size()==(pwm?96:100),"pulse count");
         var c=p.getCandidates().stream().filter(x->x.getEncoding().equals(pwm?"PWM":"PPM")).findFirst().orElseThrow();
         check(c.getCommon().getKey().equals(BITS) && c.getCommon().getValue()==4,"repeated bits");
+        check(c.getGroups().size()==1 && c.getGroups().get(0).size()==4,"frame grouping");
+        int period=6000+(pwm?0:200);
+        for (char bit:BITS.toCharArray()) period+=bit=='0'?400:800;
+        for (int j=0;j<4;j++) {
+            var frame=c.getFrames().get(j);
+            check(Math.abs(frame.getStart()-(3000+j*period))<=4,"frame start");
+            check(Math.abs(frame.getEnd()-(3000+(j+1)*period-6000-(pwm?200:0)))<=4,"frame end");
+        }
+        var ref=new LabSnapshot(1,51200,434000000L,p);
+        check(ref.getPeakHz()==433919000L && ref.getStartMs()==100.0,"frequency and time");
         check(c.hex(BITS).equals("95A5E8"),"hex");
         check(new Pulses(l,1f).getEdges().isEmpty(),"manual threshold");
     }
     public static void main(String[] args) {
+        var diff=new FrameDiff("0011?0","011?1101");
+        check(diff.getChanged().equals(List.of(1,5)) && diff.getUnknown()==2 && diff.getExtra()==2,"bit differences");
         pulses(true);
         pulses(false);
         var b=ByteBuffer.allocate(800000).order(ByteOrder.LITTLE_ENDIAN);

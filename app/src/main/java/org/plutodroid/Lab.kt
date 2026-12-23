@@ -123,7 +123,11 @@ class Spectrum(count:Int) {
 }
 
 data class Pulse(val start:Int,val high:Int,val low:Int)
-data class Bits(val encoding:String,val rows:List<String>,val split:Double) {
+// Half-open sample positions relative to the selected IQ window.
+data class LabFrame(val code:String,val start:Int,val end:Int)
+data class Bits(val encoding:String,val frames:List<LabFrame>,val split:Double) {
+    val rows=frames.map{it.code}
+    val groups=frames.groupBy{it.code}.values.sortedByDescending{it.size}
     val common=rows.groupingBy{it}.eachCount().maxBy{it.value}
     fun hex(bits:String)=bits.chunked(4).joinToString("") {
         if(it.length==4 && '?' !in it) it.toInt(2).toString(16).uppercase() else " [$it]"
@@ -243,11 +247,15 @@ class Pulses(val lab:Lab,manual:Float?=null) {
             abs(v-short)<=max(1.0,short*0.22) || abs(v-long)<=max(1.0,long*0.22)
         }
         if(matching<edges.size*0.55) return null
-        val rows=mutableListOf<String>()
+        val frames=mutableListOf<LabFrame>()
+        var begin=edges.first().start
         val bits=StringBuilder()
-        fun flush() {
+        fun flush(last:Pulse) {
             if(bits.length in 6..512 && bits.count{it=='?'}<=bits.length/8 &&
-                '1' in bits && '0' in bits) rows.add(bits.toString())
+                '1' in bits && '0' in bits) {
+                val end=min(lab.count,(last.start+last.high)*lab.step)
+                frames.add(LabFrame(bits.toString(),begin*lab.step,end))
+            }
             bits.clear()
         }
         for((idx,p) in edges.withIndex()) {
@@ -260,8 +268,36 @@ class Pulses(val lab:Lab,manual:Float?=null) {
                     else -> '?'
                 })
             }
-            if(boundary) flush()
+            if(boundary) {
+                flush(p)
+                if(idx<edges.lastIndex) begin=edges[idx+1].start
+            }
         }
-        return if(rows.isEmpty()) null else Bits(if(mark)"PWM" else "PPM",rows,(short+long)*unit/2)
+        return if(frames.isEmpty()) null else Bits(if(mark)"PWM" else "PPM",frames,(short+long)*unit/2)
     }
+}
+
+// Retain a compact reference, never the IQ buffer or the phase/level arrays.
+class LabSnapshot(val clip:Long,val start:Long,val center:Long,p:Pulses) {
+    private val labRate=p.lab.rate
+    val startMs=start*1000.0/labRate
+    val durationMs=p.lab.count*1000.0/labRate
+    val peak=p.lab.peakDb
+    val gate=p.gate
+    val pulseCount=p.edges.size
+    val truncated=p.truncated
+    val widths=p.high.take(3).map{(it.first*p.unit).roundToInt()}
+    val envelope=p.lab.envelope.high.copyOf()
+    val candidates=p.candidates
+    val peakHz:Long?=p.lab.spectrum.run {
+        val bin=peaks.indices.maxBy{peaks[it]}
+        if(peaks[bin]<=-100f) null else center+((bin-bins/2)*labRate.toDouble()/bins).roundToLong()
+    }
+}
+
+class FrameDiff(val a:String,val b:String) {
+    val overlap=min(a.length,b.length)
+    val unknown=(0 until overlap).count{a[it]=='?' || b[it]=='?'}
+    val changed=(0 until overlap).filter{a[it]!='?' && b[it]!='?' && a[it]!=b[it]}
+    val extra=abs(a.length-b.length)
 }

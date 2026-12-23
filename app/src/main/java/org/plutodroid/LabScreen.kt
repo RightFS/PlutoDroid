@@ -45,7 +45,8 @@ fun LabScreen(r:Radio) {
             listOf("IQ 示波器" to "对照 I、Q、包络与瞬时频偏",
                 "频谱瀑布图" to "定位载波和突发信号",
                 "脉冲分析" to "调整门限，统计脉宽和间隔",
-                "未知协议" to "提取候选帧，比较重复与变化位").forEach { (name,detail) ->
+                "未知协议" to "提取候选帧，比较重复与变化位",
+                "信号对比" to "固定参考窗口，跨档案对照包络和帧").forEach { (name,detail) ->
                 OutlinedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
                         Text(name,style=MaterialTheme.typography.titleMedium)
@@ -65,7 +66,7 @@ private fun LabWindow(r:Radio,e:Entry) {
     var count by remember { mutableIntStateOf(full) }
     var start by remember { mutableLongStateOf(0) }
     var cursor by remember { mutableFloatStateOf(0.5f) }
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableIntStateOf(if(r.labReference==null) 0 else 4) }
     var gate by remember { mutableStateOf<Float?>(null) }
     val point=start+((count-1)*cursor.toDouble()).roundToLong()
     fun window(n:Int,center:Long) {
@@ -74,8 +75,13 @@ private fun LabWindow(r:Radio,e:Entry) {
         cursor=((center-start).toDouble()/max(1,count-1)).toFloat().coerceIn(0f,1f)
     }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-        listOf("示波器","瀑布图","脉冲","协议").forEachIndexed { j,s ->
-            FilterChip(tab==j,{tab=j},{Text(s)})
+        listOf("示波器","瀑布图","脉冲","协议","对比").forEachIndexed { j,s ->
+            Surface(onClick={tab=j},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp),
+                color=if(tab==j) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent) {
+                Box(Modifier.height(44.dp),contentAlignment=Alignment.Center) {
+                    Text(s,style=MaterialTheme.typography.labelLarge)
+                }
+            }
         }
     }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
@@ -129,11 +135,16 @@ private fun LabWindow(r:Radio,e:Entry) {
                         if(p==null) LinearProgressIndicator()
                         else {
                             if(tab==2) PulseView(p,cursor,time,move,gate){gate=it}
-                            else ProtocolView(p)
+                            else if(tab==3) ProtocolView(p,offset) { f ->
+                                val pad=max(1,(f.end-f.start)/12)
+                                window(f.end-f.start+2*pad,offset+f.start+(f.end-f.start)/2)
+                                tab=0
+                            }
+                            else CompareView(r,e,p,offset)
                         }
                     }
                 }
-                if(tab!=3) Text("点按图表移动游标，放大时以游标为中心。",style=MaterialTheme.typography.bodySmall)
+                if(tab<3) Text("点按图表移动游标，放大时以游标为中心。",style=MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -286,7 +297,7 @@ private fun PulseView(p:Pulses,c:Float,time:String,move:(Float)->Unit,manual:Flo
 }
 
 @Composable
-private fun ProtocolView(p:Pulses) {
+private fun ProtocolView(p:Pulses,offset:Long,focus:(LabFrame)->Unit) {
     val tones=p.tones
     Text(when {
         tones!=null -> "双频峰 · 可能为 2-FSK"
@@ -298,13 +309,23 @@ private fun ProtocolView(p:Pulses) {
     if(p.truncated) Text("只分析前 20,000 个脉冲。")
     if(p.candidates.isEmpty()) Text("没有可靠的脉宽或间隔编码候选。请在脉冲页检查门限，或放大到单次发射。")
     for(bits in p.candidates) {
-        val ref=bits.common.key
+        var group by remember(bits){mutableIntStateOf(0)}
+        val occurrences=bits.groups[group]
+        val ref=occurrences.first().code
+        var index by remember(bits,group){mutableIntStateOf(0)}
+        val frame=occurrences[index]
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Text("${bits.encoding} · ${bits.rows.size} 个候选帧",style=MaterialTheme.typography.titleMedium)
                 Text("按${if(bits.encoding=="PWM") "高电平" else "低电平"}时长分组 · 分界约 ${bits.split.roundToInt()} µs")
-                Text("最常见 ${ref.length} 位 · 相同 ${bits.common.value} 次")
-                if(bits.common.value==1) Text("未发现完全重复的帧，可信度较低。")
+                Pager("分组",group,bits.groups.size){group=it}
+                Text("${ref.length} 位 · 出现 ${occurrences.size} 次"+if('?' in ref)" · 含未决位" else "")
+                Pager("出现",index,occurrences.size){index=it}
+                OutlinedButton({focus(frame)}) {
+                    Text("查看波形 · ${ms(offset+frame.start,p.lab.rate)} ms")
+                }
+                if(index>0) Text("距上次 ${ms((frame.start-occurrences[index-1].start).toLong(),p.lab.rate)} ms")
+                if(occurrences.size==1) Text("该分组只出现一次，可信度较低。")
                 if(bits.encoding=="PWM") Text("保留帧尾高电平，末位可能是结束脉冲。",style=MaterialTheme.typography.bodySmall)
                 SelectionContainer {
                     Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -313,7 +334,7 @@ private fun ProtocolView(p:Pulses) {
                         bits.rows.distinct().filter{it!=ref}.take(5).forEach { row ->
                             val diff=row.indices.filter{it>=ref.length || row[it]!=ref[it]}.map{it+1}
                             Text(if(row.length!=ref.length) "长度不同 · ${row.length} 位" else
-                                "差异位（从 1 起）${diff.take(16).joinToString()}"+if(diff.size>16)"…" else "")
+                                "差异位（相对当前组，从 1 起）${diff.take(16).joinToString()}"+if(diff.size>16)"…" else "")
                             Text(row,fontFamily=FontFamily.Monospace)
                         }
                     }
@@ -322,4 +343,111 @@ private fun ProtocolView(p:Pulses) {
         }
     }
     Text("按长间隔分帧，短记 0、长记 1，? 表示不匹配。HEX 高位在前，方括号保留未转换位。帧边界、极性和编码均为推测，未验证协议或校验码。",style=MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun Pager(title:String,index:Int,count:Int,select:(Int)->Unit) {
+    if(count<=1) return
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
+        verticalAlignment=Alignment.CenterVertically) {
+        TextButton({select(index-1)},enabled=index>0){Text("上一个")}
+        Text("$title ${index+1} / $count",style=MaterialTheme.typography.labelLarge)
+        TextButton({select(index+1)},enabled=index+1<count){Text("下一个")}
+    }
+}
+
+@Composable
+private fun CompareView(r:Radio,e:Entry,p:Pulses,offset:Long) {
+    val a=r.labReference
+    val b=remember(e,p,offset){LabSnapshot(e.clip,offset,e.setup.hz,p)}
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Button({r.labReference=b}){Text(if(a==null)"固定当前窗口为 A" else "用 B 替换 A")}
+        if(a!=null) TextButton({r.labReference=null}){Text("清除 A")}
+    }
+    if(a==null) {
+        Text("固定 A 后，从上方选择另一段 IQ，或移动时间窗口作为 B。参考仅在当前应用会话中保留。")
+        return
+    }
+    fun label(s:LabSnapshot)="IQ #${s.clip} · %.3f ms 起 · %.3f ms".format(s.startMs,s.durationMs)
+    Text("A 青  ${label(a)}\nB 橙  ${label(b)}",style=MaterialTheme.typography.bodyMedium)
+    if(a.clip==b.clip && a.start==b.start && a.durationMs==b.durationMs)
+        Text("当前为同一窗口。点「选择档案」换一段 IQ，或放大后移动窗口。")
+    var relative by remember{mutableStateOf(false)}
+    Row(verticalAlignment=Alignment.CenterVertically) {
+        Text("包络 · 起点对齐",Modifier.weight(1f))
+        FilterChip(relative,{relative=!relative},{Text("按时长归一")})
+    }
+    val duration=max(a.durationMs,b.durationMs)
+    val scale=maxOf(a.envelope.max(),b.envelope.max(),1f)
+    Canvas(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xff0a1627))) {
+        fun line(s:LabSnapshot,color:Color) {
+            val path=Path()
+            val width=size.width*if(relative) 1f else (s.durationMs/duration).toFloat()
+            for((i,v) in s.envelope.withIndex()) {
+                val x=width*i/max(1,s.envelope.lastIndex)
+                val y=size.height*(0.95f-v/scale*0.9f)
+                if(i==0) path.moveTo(x,y) else path.lineTo(x,y)
+            }
+            drawPath(path,color,style=androidx.compose.ui.graphics.drawscope.Stroke(3f))
+        }
+        line(a,mint)
+        line(b,gold.copy(alpha=0.8f))
+    }
+    Text(if(relative)"0 – 100% · 两段各自拉伸" else "0 – %.3f ms · 共用时间轴".format(duration),
+        style=MaterialTheme.typography.bodySmall)
+    @Composable fun metric(name:String,left:String,right:String) {
+        Row(Modifier.fillMaxWidth()) {
+            for(v in listOf(name,left,right)) Text(v,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+        }
+    }
+    metric("测量","A","B")
+    metric("频峰 MHz",a.peakHz?.let(::dialText) ?: "—",b.peakHz?.let(::dialText) ?: "—")
+    metric("峰值 dBFS",a.peak.one(),b.peak.one())
+    metric("门限 dBFS",a.gate.one(),b.gate.one())
+    metric("脉冲数",a.pulseCount.toString(),b.pulseCount.toString())
+    metric("常见脉宽 µs",a.widths.joinToString(),b.widths.joinToString())
+    if(a.truncated || b.truncated) Text("脉冲统计最多取前 20,000 个。")
+    val pairs=a.candidates.mapNotNull { left ->
+        b.candidates.find{it.encoding==left.encoding}?.let{left to it}
+    }
+    if(pairs.isEmpty()) Text("没有同一编码的候选帧，仍可比较包络和脉宽。")
+    for((left,right) in pairs) key(left,right) { FrameComparison(left,right) }
+}
+
+@Composable
+private fun FrameComparison(left:Bits,right:Bits) {
+    var i by remember{mutableIntStateOf(0)}
+    var j by remember{mutableIntStateOf(0)}
+    val a=left.groups[i]
+    val b=right.groups[j]
+    val diff=FrameDiff(a.first().code,b.first().code)
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Text("${left.encoding} · 按首位对齐",style=MaterialTheme.typography.titleMedium)
+            Pager("A 组",i,left.groups.size){i=it}
+            Pager("B 组",j,right.groups.size){j=it}
+            Text("A ${diff.a.length} 位 × ${a.size} 次   B ${diff.b.length} 位 × ${b.size} 次")
+            Text("变化 ${diff.changed.size} / ${diff.overlap-diff.unknown} 可判定位 · 未决 ${diff.unknown} · 未配对 ${diff.extra}")
+            val accent=MaterialTheme.colorScheme.error
+            SelectionContainer {
+                Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                    for(start in 0 until max(diff.a.length,diff.b.length) step 16) {
+                        for((name,code) in listOf("A" to diff.a,"B" to diff.b)) {
+                            Text(androidx.compose.ui.text.buildAnnotatedString {
+                                append("$name ")
+                                for(k in start until min(start+16,code.length)) {
+                                    if(k>start && k%4==0) append(" ")
+                                    if(k in diff.changed) pushStyle(androidx.compose.ui.text.SpanStyle(color=accent))
+                                    append(code[k])
+                                    if(k in diff.changed) pop()
+                                }
+                            },fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if(diff.changed.isNotEmpty()) Text("变化位（从 1 起） "+diff.changed.joinToString{(it+1).toString()})
+                }
+            }
+            Text("按候选帧顺序逐位比较。帧边界或极性不同也会产生差异。",style=MaterialTheme.typography.bodySmall)
+        }
+    }
 }

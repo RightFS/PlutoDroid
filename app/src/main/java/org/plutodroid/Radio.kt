@@ -404,6 +404,7 @@ class Radio(val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    var labReference by mutableStateOf<LabSnapshot?>(null)
     var labOrigin=0
     var labEntry by mutableStateOf<Entry?>(null)
     fun openLab(entry:Entry) {

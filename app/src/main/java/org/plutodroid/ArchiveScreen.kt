@@ -58,7 +58,7 @@ private fun Options(r:Radio,used:Long,close:()->Unit,save:(Recording,Long)->Unit
 @Composable
 fun ArchiveScreen(r:Radio) {
     val db=r.archive
-    var clips by remember { mutableStateOf(r.archiveOrigin==7 || r.archiveOrigin==8 || r.archiveOrigin==9) }
+    var clips by remember { mutableStateOf(r.archiveOrigin==7 || r.archiveOrigin==8 || r.archiveOrigin==9 || r.archiveOrigin==10 || r.archiveOrigin==12) }
     var stars by remember { mutableStateOf(false) }
     var page by remember { mutableIntStateOf(0) }
     var revision by remember { mutableIntStateOf(0) }
@@ -186,7 +186,7 @@ fun ArchiveScreen(r:Radio) {
     LazyColumn(state=list,verticalArrangement=Arrangement.spacedBy(8.dp)) {
         items(h.items,key={it.id}) { e ->
             val json=remember(e.id){e.json?.let { runCatching { JSONObject(it) }.getOrNull() }}
-            Card(onClick={if(r.archiveOrigin==9 && e.bytes>0) r.openLab(e) else selection=e}) {
+            Card(onClick={if(r.archiveOrigin==12 && e.bytes>0) {r.extras.satEntry=e;r.page=12} else if(r.archiveOrigin==9 && e.bytes>0) r.openLab(e) else selection=e}) {
                 Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                     val label=if(json!=null) json.optString("model","未知型号")+" · "+json.optString("id","—") else "IQ #${e.id} · ${size(e.bytes)}"
                     Text((if(e.star)"★ " else "")+label,style=MaterialTheme.typography.titleMedium)

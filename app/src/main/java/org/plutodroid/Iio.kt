@@ -17,7 +17,7 @@ class Iio(private val bus: Transport,val rf:RfState,var tool:RfTool?) : TxPort {
         if (pos == end) {
             pos = 0
             end = bus.receive(buffer)
-            check(end > 0) { "USB 读取超时或已断开" }
+            check(end > 0) { "IIO 读取超时或已断开" }
         }
     }
     private fun line(): String = buildString {
@@ -131,9 +131,13 @@ class Iio(private val bus: Transport,val rf:RfState,var tool:RfTool?) : TxPort {
             block(data,rate,index) && index < channels.lastIndex
         }
 
+    fun monitor(channels:List<Long>,hold:()->Boolean,block:(ByteArray,Int,Int,Long)->Boolean) =
+        receive(channels.first(),500000,null,channels,hold=hold,block=block)
+
     private fun receive(frequency: Long?, decodeRate: Int, sweep: SweepPlan?,
                         centers: List<Long>? = sweep?.centers,
                         rawMode:Boolean = false,
+                        hold:()->Boolean={false},
                         block: (ByteArray, Int, Int, Long) -> Boolean) {
         val phy = nodes.first { it.name == "ad9361-phy" }
         val selected=checkNotNull(tool)
@@ -238,7 +242,7 @@ class Iio(private val bus: Transport,val rf:RfState,var tool:RfTool?) : TxPort {
                         }
                         more = block(data, rate, step, actual)
                         if(more && applied!=rf[selected]) applyProfile(actual)
-                    } while (more && count == 1)
+                    } while (more && (count == 1 || hold()))
                 } finally {
                     send("CLOSE ${rx.id}")
                     number()

@@ -15,12 +15,37 @@ class ArchiveCheck:Instrumentation() {
     override fun onStart() {
         val result=Bundle()
         try {
+            if(fixtureName.startsWith("dvb-")) {
+                verifyDvb()
+                result.putString("stream","PASS DVB-S and DVB-S2, 12-bit IQ to MPEG TS")
+                finish(-1,result)
+                return
+            }
             verify()
-            result.putString("stream","PASS archive, lab window, IQ slice, packet loopback, replay, trigger, continuous, quota, restart, RF profiles and clipping")
+            result.putString("stream","PASS archive, IIOD loopback, retune and trigger, lab window, IQ slice, packet loopback, replay, trigger, continuous, quota, restart, RF profiles and clipping")
             finish(-1,result)
         } catch(t:Throwable) {
             result.putString("stream",t.stackTraceToString())
             finish(0,result)
+        }
+    }
+    private fun verifyDvb() {
+        val ctx=targetContext
+        val shared=checkNotNull(Archive(ctx).use{it.location})
+        for(s2 in listOf(false,true)) {
+            val file=Docs.buildDocumentUriUsingTree(shared,Docs.getTreeDocumentId(shared)+"/"+fixtureName+"-"+s2)
+            val out=java.io.ByteArrayOutputStream()
+            val config=DvbConfig(2000000,s2,"1/2",false)
+            val stream=DvbStream(ctx.applicationInfo.nativeLibraryDir+"/libleandvb.so",config,4000000,out)
+            stream.use {
+                checkNotNull(ctx.contentResolver.openInputStream(file)).use { src ->
+                    val data=src.readBytes()
+                    require(data.size%4==0)
+                    for(j in 1 until data.size step 2) data[j]=(data[j].toInt() and 15).toByte()
+                    for(j in data.indices step 131072) it.feed(data.copyOfRange(j,minOf(j+131072,data.size)))
+                }
+            }
+            check(stream.packets>200 && out.size().toLong()==stream.packets*188L){"TS packet count ${stream.packets}"}
         }
     }
     private fun verify() {
@@ -180,6 +205,8 @@ class ArchiveCheck:Instrumentation() {
                 val saved=db.list(false,true,0).items.single()
                 check(db.mode==Recording.SIGNAL && db.quota==saved.bytes)
                 check(saved.note=="protected" && saved.bytes>0L)
+                db.configure(Recording.SMART,50000000)
+                checkReceiver(ctx.applicationContext as android.app.Application,db,fixture)
             }
         } finally {
             testDir?.let { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver,it) }

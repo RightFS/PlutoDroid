@@ -13,14 +13,15 @@ android {
         testInstrumentationRunner = "org.plutodroid.ArchiveCheck"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.10.0"
+        versionCode = 13
+        versionName = "0.16.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildFeatures { compose = true; buildConfig = true }
     packaging.jniLibs.useLegacyPackaging = true
     sourceSets["main"].jniLibs.srcDir("build/decoder/libs")
     sourceSets["main"].jniLibs.srcDir("build/audio")
+    sourceSets["main"].jniLibs.srcDir("build/dvb-libs")
 }
 val decoder by tasks.registering(Exec::class) {
     inputs.files("../tools/build-decoder.sh","../tools/disable-rtltcp-output.patch","../tools/generic-remote-timing.patch")
@@ -45,3 +46,10 @@ val audioDsp by tasks.registering(Exec::class) {
     commandLine("bash","../tools/build-audio.sh")
 }
 tasks.named("preBuild") { dependsOn(audioDsp) }
+val dvb by tasks.registering(Exec::class) {
+    inputs.file("../tools/build-dvb.sh")
+    outputs.file("build/dvb-libs/arm64-v8a/libleandvb.so")
+    environment("ANDROID_HOME",android.sdkDirectory)
+    commandLine("bash","../tools/build-dvb.sh")
+}
+tasks.named("preBuild") { dependsOn(dvb) }

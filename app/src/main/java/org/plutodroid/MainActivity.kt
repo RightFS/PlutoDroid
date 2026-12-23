@@ -25,7 +25,7 @@ import androidx.core.content.ContextCompat
 import kotlin.concurrent.thread
 import kotlin.math.*
 
-private val titles = listOf("PlutoDroid", "rtl_433", "硬件测试", "设备信息", "通用扫频", "收音机与对讲", "信号档案", "RAW 连续录制", "信号重放与构造", "信号实验室")
+private val titles = listOf("PlutoDroid", "rtl_433", "硬件测试", "设备信息", "通用扫频", "收音机与对讲", "信号档案", "RAW 连续录制", "信号重放与构造", "信号实验室", "多频监听", "连接与吞吐", "卫星接收", "Flipper .sub")
 class MainActivity : ComponentActivity() {
     private val radio by viewModels<Radio>()
     private val permission = "org.plutodroid.USB"
@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun withUsb(task: () -> Unit) {
+        if(endpoint().isNotBlank()) return task()
         val dev = pluto()
         val manager = getSystemService(UsbManager::class.java)
         if (dev == null || manager.hasPermission(dev)) return task()
@@ -78,6 +79,7 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val page = r.page
+    val homeScroll=rememberScrollState()
     var panel by remember {mutableStateOf<RfTool?>(null)}
     panel?.let { RfPanel(r,usb,it){panel=null} }
     fun back() { if(page==8) r.stop=true; r.tuner.disarm(); r.page = when(page) { 6 -> r.archiveOrigin; 7 -> r.rawOrigin; 8 -> 1; 9 -> r.labOrigin; else -> 0 } }
@@ -110,7 +112,7 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
     }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             val width = Modifier.widthIn(max=720.dp).fillMaxWidth().padding(horizontal=20.dp)
-            if (page == 0) Column(width.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            if (page == 0) Column(width.verticalScroll(homeScroll),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 var attached by remember { mutableStateOf(context.pluto() != null) }
                 DisposableEffect(context) {
                     val watcher = object : BroadcastReceiver() {
@@ -124,8 +126,8 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
                 val bridge = BuildConfig.DEBUG && context.bridgeKey().exists() && !attached
                 Surface(shape=MaterialTheme.shapes.extraLarge,color=colors.primaryContainer) {
                     Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                        Text(if (bridge) "MAC   /   USB IIO" else "USB   /   IIO", style=MaterialTheme.typography.labelLarge, letterSpacing=2.sp)
-                        Text(if (attached || bridge) "PlutoSDR" else "连接 PlutoSDR",style=MaterialTheme.typography.headlineMedium)
+                        Text(if(r.endpoint.isNotBlank()) "TCP   /   IIOD" else if (bridge) "MAC   /   USB IIO" else "USB   /   IIO", style=MaterialTheme.typography.labelLarge, letterSpacing=2.sp)
+                        Text(if (attached || bridge || r.endpoint.isNotBlank()) "PlutoSDR" else "连接 PlutoSDR",style=MaterialTheme.typography.headlineMedium)
                         Canvas(Modifier.fillMaxWidth().height(60.dp)) {
                             for (j in 0..79) {
                                 val t = j / 79f
@@ -136,21 +138,26 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
                         }
                         Text(when {
                             r.busy -> r.status
+                            r.endpoint.isNotBlank() -> r.endpoint
                             bridge -> "调试桥已配置 · 点击读取设备"
                             attached -> "已检测到 USB 设备"
                             else -> "使用 OTG 数据线连接，或导入 IQ 文件"
                         })
-                        FilledTonalButton({ r.page=3; usb { r.inspect() } },enabled=!r.busy) { Text("读取设备信息") }
+                        Row {
+                            FilledTonalButton({ r.page=3; usb { r.inspect() } },enabled=!r.busy) { Text("读取设备信息") }
+                            TextButton({r.page=11}){Text("连接设置")}
+                        }
                     }
                 }
-                Text("工具箱",Modifier.padding(top=12.dp),style=MaterialTheme.typography.titleMedium)
                 val descriptions = listOf("", "接收无线传感器广播，回放 IQ 文件", "检查 IIO 通信与采样吞吐量",
-                    "浏览设备、通道和硬件属性", "全频扫描、分段搜索与快速测频", "广播 FM、航空 AM、单边带与按键对讲", "", "锁定频点，持续保存原始 IQ", "", "查看 IQ 波形、频谱瀑布与脉冲编码")
-                listOf(5,4,1,7,9,2,3).forEach { tool ->
+                    "浏览设备、通道和硬件属性", "全频扫描、分段搜索与快速测频", "广播 FM、航空 AM、单边带与按键对讲", "", "锁定频点，持续保存原始 IQ", "", "查看 IQ 波形、频谱瀑布与脉冲编码", "轮询频点，按门限触发 IQ 录制", "USB 或局域网 IIOD，测试采样吞吐", "寻星角度、中频频谱与 DVB-S/S2 解调", "导入 RAW 脉冲时序并分析编码")
+                val sections=mapOf(5 to "无线电与录制",9 to "信号分析",11 to "连接与设备")
+                listOf(5,4,1,7,10,12,9,13,11,2,3).forEach { tool ->
+                    sections[tool]?.let { Text(it,Modifier.padding(top=12.dp),style=MaterialTheme.typography.titleMedium) }
                     Surface(onClick={if(tool==9) r.labOrigin=0; if(tool==7) r.rawOrigin=0; r.page=tool}, shape=MaterialTheme.shapes.large,color=colors.surfaceContainerLow) {
                         Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
                             Surface(shape=CircleShape,color=colors.secondaryContainer) {
-                                Text(listOf("","IQ","RX","I/O","Hz","FM","","REC","","DSP")[tool],Modifier.padding(13.dp),fontFamily=FontFamily.Monospace)
+                                Text(listOf("","IQ","RX","I/O","Hz","FM","","REC","","DSP","MON","IP","SAT","SUB")[tool],Modifier.padding(13.dp),fontFamily=FontFamily.Monospace)
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(titles[tool],style=MaterialTheme.typography.titleMedium)
@@ -187,6 +194,10 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
                     7 -> RawScreen(r,usb)
                     8 -> PacketScreen(r,usb)
                     9 -> LabScreen(r)
+                    10 -> MonitorScreen(r,usb)
+                    11 -> LinkScreen(r,usb)
+                    12 -> SatelliteScreen(r,usb)
+                    13 -> SubScreen(r)
                 }
             }
         }

@@ -93,7 +93,7 @@ fun FinderScreen(r: Radio, usb: (() -> Unit) -> Unit) {
     }
     if (picking) BandPicker(r,usb) {picking=false}
     if (!r.busy) {
-        OutlinedButton({picking=true; if (r.limits==null && (r.app.pluto()!=null || (BuildConfig.DEBUG && r.app.bridgeKey().exists()))) usb {r.checkRange()}},Modifier.fillMaxWidth()) { Text("${band.label}  ·  ${band.caption()}   ▾") }
+        OutlinedButton({picking=true; if (r.limits==null && (r.endpoint.isNotBlank() || r.app.pluto()!=null || (BuildConfig.DEBUG && r.app.bridgeKey().exists()))) usb {r.checkRange()}},Modifier.fillMaxWidth()) { Text("${band.label}  ·  ${band.caption()}   ▾") }
         Button({usb {r.findFrequency()}},Modifier.fillMaxWidth()) { Text("开始扫频") }
     }
     LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {

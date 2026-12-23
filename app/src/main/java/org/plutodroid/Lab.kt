@@ -134,14 +134,10 @@ data class Bits(val encoding:String,val frames:List<LabFrame>,val split:Double) 
     }
 }
 
-class Pulses(val lab:Lab,manual:Float?=null) {
-    val unit=1e6*lab.step/lab.rate
-    val edges=ArrayList<Pulse>()
+class Pulses(val lab:Lab,manual:Float?=null):Timings(1e6*lab.step/lab.rate,lab.step,lab.count) {
     val gate:Float
     val separation:Float
     val tones:Pair<Int,Int>?
-    val high by lazy { histogram(true) }
-    val low by lazy { histogram(false) }
     val candidates:List<Bits>
     var truncated=false
         private set
@@ -217,6 +213,12 @@ class Pulses(val lab:Lab,manual:Float?=null) {
         return hz(min(top,other)) to hz(max(top,other))
     }
 
+}
+
+open class Timings(val unit:Double,private val step:Int,private val count:Int) {
+    val edges=ArrayList<Pulse>()
+    val high by lazy { histogram(true) }
+    val low by lazy { histogram(false) }
     // Merge timing jitter within 12% (at least one analysis step).
     private fun histogram(mark:Boolean):List<Pair<Int,Int>> {
         val groups=mutableListOf<Pair<Int,Int>>()
@@ -235,7 +237,8 @@ class Pulses(val lab:Lab,manual:Float?=null) {
         return groups.sortedByDescending{it.second}.take(6)
     }
 
-    private fun decode(mark:Boolean):Bits? {
+    fun decode(mark:Boolean):Bits? {
+        if(edges.size<6) return null
         val modes=(if(mark) high else low).take(2).map{it.first}.sorted()
         if(modes.size<2) return null
         val (short,long)=modes
@@ -253,8 +256,8 @@ class Pulses(val lab:Lab,manual:Float?=null) {
         fun flush(last:Pulse) {
             if(bits.length in 6..512 && bits.count{it=='?'}<=bits.length/8 &&
                 '1' in bits && '0' in bits) {
-                val end=min(lab.count,(last.start+last.high)*lab.step)
-                frames.add(LabFrame(bits.toString(),begin*lab.step,end))
+                val end=min(count.toLong(),(last.start+last.high).toLong()*step).toInt()
+                frames.add(LabFrame(bits.toString(),begin*step,end))
             }
             bits.clear()
         }

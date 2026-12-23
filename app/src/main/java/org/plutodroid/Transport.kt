@@ -66,6 +66,8 @@ private class Bridge(private val socket: Socket, key: ByteArray) : Transport {
 
 fun Context.bridgeKey() = File(applicationInfo.dataDir, "bridge.key")
 fun Context.connect(): Transport {
+    val target=endpoint()
+    if(target.isNotBlank()) return NetworkIio(target.substringBeforeLast(':'),target.substringAfterLast(':').toInt())
     val device = pluto()
     if (device == null && BuildConfig.DEBUG && bridgeKey().exists()) {
         val socket = Socket()
@@ -78,3 +80,23 @@ fun Context.connect(): Transport {
     val conn = checkNotNull(getSystemService(UsbManager::class.java).openDevice(device)) { "USB 打开失败" }
     try { return DirectUsb(conn, device) } catch (e: Exception) { conn.close(); throw e }
 }
+
+// IIOD legacy text protocol uses the same command framing on USB and TCP.
+class NetworkIio(host:String,port:Int):Transport {
+    private val socket=Socket()
+    init {
+        try {
+            socket.connect(InetSocketAddress(host,port),3500)
+            socket.soTimeout=5000
+            socket.tcpNoDelay=true
+        } catch(e:Exception) { socket.close(); throw e }
+    }
+    private val input=socket.getInputStream()
+    private val output=socket.getOutputStream()
+    override fun send(data:ByteArray)=output.write(data)
+    override fun receive(buffer:ByteArray)=input.read(buffer)
+    override fun close()=socket.close()
+}
+
+fun Context.linkPrefs()=getSharedPreferences("pluto_link",Context.MODE_PRIVATE)
+fun Context.endpoint()=linkPrefs().getString("endpoint","").orEmpty()

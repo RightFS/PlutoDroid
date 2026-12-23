@@ -37,7 +37,9 @@ class RfState(context:Context,name:String="rf_controls") {
 
 fun rfTool(page:Int,talk:Boolean=false)=when(page) {
     1 -> RfTool.RTL
-    2 -> RfTool.TEST
+    2,11 -> RfTool.TEST
+    10 -> RfTool.MONITOR
+    12 -> RfTool.SAT
     4 -> RfTool.SWEEP
     5 -> if(talk) RfTool.TALK else RfTool.RADIO
     7 -> RfTool.RAW

@@ -34,7 +34,7 @@ object Iq12 {
 }
 
 // Measure short windows so gaps between OOK pulses don't dilute the trigger.
-class Burst {
+class Burst(private val margin:Double=10.0) {
     private var floor=0.0
     var level=-120
     fun detect(data:ByteArray):Boolean {
@@ -53,7 +53,7 @@ class Burst {
         }
         level=(10*log10(max(peak,1e-6)/4194304)).roundToInt()
         floor=if(floor==0.0) max(1.0,low) else .96*floor+.04*max(1.0,min(low,floor*2))
-        return peak>floor*10
+        return peak>floor*10.0.pow(margin/10)
     }
 }
 

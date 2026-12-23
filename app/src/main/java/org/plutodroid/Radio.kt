@@ -35,7 +35,9 @@ class Radio(val app: Application) : AndroidViewModel(app) {
     @Volatile var stop = false
     @Volatile private var disposed=false
 
-    private fun runTask(action: () -> Unit) {
+    var endpoint by mutableStateOf(app.endpoint())
+    val extras=ReceiverTools(this)
+    internal fun runTask(action: () -> Unit) {
         if (busy) return
         rf.begin()
         owner = page
@@ -58,13 +60,13 @@ class Radio(val app: Application) : AndroidViewModel(app) {
             }
         }
     }
-    private fun hardware(action: (Iio) -> Unit) {
+    internal fun hardware(action: (Iio) -> Unit) {
         app.connect().use { bus ->
             val iio = Iio(bus,rf,rfTool(owner))
             nodes = iio.nodes
             details = buildMap {
                 putAll(iio.info)
-                app.pluto()?.let { dev ->
+                if(bus is DirectUsb) app.pluto()?.let { dev ->
                     put("USB VID:PID", "%04x:%04x".format(dev.vendorId,dev.productId))
                     for (n in 0 until dev.interfaceCount) {
                         val iface = dev.getInterface(n)
@@ -74,7 +76,7 @@ class Radio(val app: Application) : AndroidViewModel(app) {
                 for (node in nodes) if (node.formats.isNotEmpty())
                     put(node.name + " · scan", node.formats.toString())
             }
-            source = if (bus is DirectUsb) "USB 直连" else "Mac 调试桥"
+            source = when(bus) { is DirectUsb -> "USB 直连"; is NetworkIio -> "IIOD · $endpoint"; else -> "Mac 调试桥" }
             action(iio)
         }
     }
@@ -102,7 +104,7 @@ class Radio(val app: Application) : AndroidViewModel(app) {
             else "${selected.name} · ${values.size} 个属性"
         }
     }
-    fun test() = runTask {
+    fun test(requested:Int?=null) = runTask {
         metrics = ""
         hardware { iio ->
             val phy = nodes.first { it.name == "ad9361-phy" }
@@ -111,9 +113,11 @@ class Radio(val app: Application) : AndroidViewModel(app) {
             var bytes = 0L
             var zero = 0L
             var clipped = 0L
-            val start = elapsedRealtime()
+            var start = 0L
             var configured = 0
-            iio.stream(null) { data, rate ->
+            var nextUpdate=0L
+            val measure:(ByteArray,Int)->Boolean={ data, rate ->
+                if(start==0L) start=elapsedRealtime()
                 configured = rate
                 for (p in data.indices step 2) {
                     val v = (data[p].toInt() and 255) or (data[p+1].toInt() shl 8)
@@ -122,10 +126,15 @@ class Radio(val app: Application) : AndroidViewModel(app) {
                 }
                 bytes += data.size
                 val ms = (elapsedRealtime() - start).coerceAtLeast(1)
-                metrics = "%.1f / 10 s   ·   %.2f MB/s\n配置 %.3f MS/s   ·   实测 %.3f MS/s\n零值 %.2f%%   ·   削顶 %.2f%%".format(
-                    ms/1e3,bytes/ms/1e3,rate/1e6,bytes/ms/4e3,200.0*zero/bytes,200.0*clipped/bytes)
+                if(ms>=nextUpdate || ms>=10000) {
+                    nextUpdate=ms+250
+                    metrics = "%.1f / 10 s · %.2f MB/s · %.1f Mbps\n配置 %.3f MS/s   ·   实测 %.3f MS/s\n零值 %.2f%%   ·   削顶 %.2f%%".format(
+                        ms/1e3,bytes/ms/1e3,bytes*8.0/ms/1e3,rate/1e6,bytes/ms/4e3,200.0*zero/bytes,200.0*clipped/bytes)
+                }
                 !stop && ms < 10000
             }
+            if(requested==null) iio.stream(null,block=measure)
+            else iio.raw(lo.toLong(),requested){data,rate,_->measure(data,rate)}
             status = if (zero == bytes/2) "警告 · 样本全零" else if (bytes/4 < configured*9L) "采集完成 · 吞吐低于配置速率" else "采集完成 · ${bytes/4} 个 IQ 样本"
         }
     }

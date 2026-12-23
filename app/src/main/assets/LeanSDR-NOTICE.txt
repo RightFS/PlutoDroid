@@ -1,0 +1,5 @@
+LeanSDR leandvb, Copyright (C) 2016 <pabr@pabr.org> and contributors.
+GPL-3.0-or-later. See LeanSDR-GPL-3.0.txt.
+Source https://github.com/pabr/leansdr/tree/84c59e1c7a1a79338d5722d63f28640cc9d350f3
+PlutoDroid Android build and portability edits in tools/build-dvb.sh
+https://github.com/RightFS/PlutoDroid

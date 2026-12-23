@@ -124,7 +124,10 @@ private fun LabWindow(r:Radio,e:Entry) {
                 val move:(Float)->Unit={cursor=it.coerceIn(0f,1f)}
                 val time="游标 ${ms(point,e.input)} ms"
                 when(tab) {
-                    0 -> ScopeView(lab,cursor,time,move)
+                    0 -> {
+                        ScopeView(lab,cursor,time,move)
+                        SliceExport(r,e,offset,n)
+                    }
                     1 -> SpectrumView(lab,e.setup.hz,cursor,time,move)
                     else -> {
                         val pulses by produceState<Pulses?>(null,lab,gate) {
@@ -134,7 +137,7 @@ private fun LabWindow(r:Radio,e:Entry) {
                         val p=pulses
                         if(p==null) LinearProgressIndicator()
                         else {
-                            if(tab==2) PulseView(p,cursor,time,move,gate){gate=it}
+                            if(tab==2) PulseView(p,cursor,time,move,gate,e,offset){gate=it}
                             else if(tab==3) ProtocolView(p,offset) { f ->
                                 val pad=max(1,(f.end-f.start)/12)
                                 window(f.end-f.start+2*pad,offset+f.start+(f.end-f.start)/2)
@@ -242,7 +245,7 @@ private fun SpectrumView(l:Lab,hz:Long,c:Float,time:String,move:(Float)->Unit) {
 }
 
 @Composable
-private fun PulseView(p:Pulses,c:Float,time:String,move:(Float)->Unit,manual:Float?,set:(Float?)->Unit) {
+private fun PulseView(p:Pulses,c:Float,time:String,move:(Float)->Unit,manual:Float?,entry:Entry,offset:Long,set:(Float?)->Unit) {
     val l=p.lab
     var level by remember(p){ mutableFloatStateOf(p.gate.coerceIn(-99f,3f)) }
     val current=(c*(l.count-1)/l.step).toInt().coerceAtMost(l.levels.lastIndex)
@@ -279,6 +282,7 @@ private fun PulseView(p:Pulses,c:Float,time:String,move:(Float)->Unit,manual:Flo
     }
     Slider(level,{level=it},valueRange=-99f..3f,onValueChangeFinished={set(level)})
     Text("${p.edges.size} 个脉冲 · 时间步长 ${p.unit.toFloat().one()} µs")
+    SubExport(p,entry,offset)
     if(p.truncated) Text("仅统计前 20,000 个脉冲，请放大后检查。")
     val hit=p.edges.lastOrNull{it.start<=current}
     if(hit!=null) Text("游标前最近脉冲  高 ${(hit.high*p.unit).roundToInt()} µs / 低 ${(hit.low*p.unit).roundToInt()} µs")

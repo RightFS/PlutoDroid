@@ -25,7 +25,7 @@ data class GainRange(val min:Double,val step:Double,val max:Double) {
 
 enum class RfTool(val title:String,val tx:Boolean=false) {
     RTL("rtl_433"), SWEEP("通用扫频"), RAW("RAW 录制"), RADIO("收音机"), TALK("对讲",true),
-    DATA("信号发送",true), TEST("硬件测试");
+    DATA("信号发送",true), TEST("硬件测试"), MONITOR("多频监听"), SAT("卫星接收");
     fun defaults()=RfProfile(if(this==TEST)"keep" else "slow_attack",40.0,if(this==TALK)-30.0 else -60.0)
 }
 data class RfProfile(val mode:String,val rx:Double,val tx:Double)

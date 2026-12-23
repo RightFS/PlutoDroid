@@ -37,6 +37,9 @@ class CheckLab {
         }
         var l=analyze(b);
         var p=new Pulses(l,null);
+        var file=new Sub(433920000L,"FuriHalSubGhzPresetOok650Async",p).render();
+        var timing=Sub.Companion.parse(file).getTimings();
+        check(timing.decode(pwm).getCommon().getKey().equals(BITS),"sub timings");
         check(p.getEdges().size()==(pwm?96:100),"pulse count");
         var c=p.getCandidates().stream().filter(x->x.getEncoding().equals(pwm?"PWM":"PPM")).findFirst().orElseThrow();
         check(c.getCommon().getKey().equals(BITS) && c.getCommon().getValue()==4,"repeated bits");
@@ -56,6 +59,21 @@ class CheckLab {
     public static void main(String[] args) {
         var diff=new FrameDiff("0011?0","011?1101");
         check(diff.getChanged().equals(List.of(1,5)) && diff.getUnknown()==2 && diff.getExtra()==2,"bit differences");
+        var raw=new Timings(1,1,300000);
+        for (int j=0;j<300;j++) raw.getEdges().add(new Pulse(j*1000,250,750));
+        var text=new Sub(433920000L,"FuriHalSubGhzPresetOok650Async",raw).render();
+        check(text.lines().filter(x->x.startsWith("RAW_Data:")).count()==2,"multi-line");
+        check(Sub.Companion.parse(text).render().equals(text),"sub round trip");
+        try {
+            Sub.Companion.parse(text.replaceFirst("-750","750"));
+            throw new AssertionError("sign validation");
+        } catch (IllegalArgumentException expected) {}
+        var bin=Sub.Companion.parse("Filetype: Flipper SubGhz Key File\nVersion: 1\nFrequency: 433920000\n"+
+            "Preset: FuriHalSubGhzPresetOok650Async\nProtocol: BinRAW\nBit: 12\nTE: 100\nBit_RAW: 8\nData_RAW: 37\nBit_RAW: 4\nData_RAW: 0C\n");
+        check(bin.getTimings().getEdges().equals(List.of(new Pulse(0,200,100),new Pulse(300,500,200))),"BinRAW leading silence and block merge");
+        var aim=SatelliteKt.pointing(30,110,110);
+        check(Math.abs(aim.getFirst()-180)<1e-6 && Math.abs(aim.getSecond()-55.02)<0.1,"satellite pointing");
+        check(SatelliteKt.pointing(0,0,180).getSecond()<0,"below horizon");
         pulses(true);
         pulses(false);
         var b=ByteBuffer.allocate(800000).order(ByteOrder.LITTLE_ENDIAN);

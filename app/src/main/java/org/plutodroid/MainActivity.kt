@@ -25,7 +25,7 @@ import androidx.core.content.ContextCompat
 import kotlin.concurrent.thread
 import kotlin.math.*
 
-private val titles = listOf("PlutoDroid", "rtl_433", "硬件测试", "设备信息", "通用扫频", "收音机与对讲", "信号档案", "RAW 连续录制", "信号重放与构造", "信号实验室", "多频监听", "连接与吞吐", "卫星接收", "Flipper .sub")
+private val titles = listOf("PlutoDroid", "rtl_433", "硬件测试", "设备信息", "通用扫频", "收音机与对讲", "信号档案", "RAW 连续录制", "信号重放与构造", "信号实验室", "多频监听", "连接与吞吐", "卫星接收", "Flipper .sub", "地面电视")
 class MainActivity : ComponentActivity() {
     private val radio by viewModels<Radio>()
     private val permission = "org.plutodroid.USB"
@@ -82,7 +82,7 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
     val homeScroll=rememberScrollState()
     var panel by remember {mutableStateOf<RfTool?>(null)}
     panel?.let { RfPanel(r,usb,it){panel=null} }
-    fun back() { if(page==8) r.stop=true; r.tuner.disarm(); r.page = when(page) { 6 -> r.archiveOrigin; 7 -> r.rawOrigin; 8 -> 1; 9 -> r.labOrigin; else -> 0 } }
+    fun back() { if(page==8 || (page==14 && r.owner==14)) r.stop=true; r.tuner.disarm(); r.page = when(page) { 6 -> r.archiveOrigin; 7 -> r.rawOrigin; 8 -> 1; 9 -> r.labOrigin; else -> 0 } }
     BackHandler(page != 0) { back() }
     val save = rememberLauncherForActivityResult(CreateDocument("application/x-ndjson")) { uri ->
         if (uri != null) {
@@ -150,14 +150,14 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
                     }
                 }
                 val descriptions = listOf("", "接收无线传感器广播，回放 IQ 文件", "检查 IIO 通信与采样吞吐量",
-                    "浏览设备、通道和硬件属性", "全频扫描、分段搜索与快速测频", "广播 FM、航空 AM、单边带与按键对讲", "", "锁定频点，持续保存原始 IQ", "", "查看 IQ 波形、频谱瀑布与脉冲编码", "轮询频点，按门限触发 IQ 录制", "USB 或局域网 IIOD，测试采样吞吐", "寻星角度、中频频谱与 DVB-S/S2 解调", "导入 RAW 脉冲时序并分析编码")
+                    "浏览设备、通道和硬件属性", "全频扫描、分段搜索与快速测频", "广播 FM、航空 AM、单边带与按键对讲", "", "锁定频点，持续保存原始 IQ", "", "查看 IQ 波形、频谱瀑布与脉冲编码", "轮询频点，按门限触发 IQ 录制", "USB 或局域网 IIOD，测试采样吞吐", "寻星角度、中频频谱与 DVB-S/S2 解调", "导入 RAW 脉冲时序并分析编码", "DTMB 自动搜台、深港预设与节目播放")
                 val sections=mapOf(5 to "无线电与录制",9 to "信号分析",11 to "连接与设备")
-                listOf(5,4,1,7,10,12,9,13,11,2,3).forEach { tool ->
+                listOf(5,14,4,1,7,10,12,9,13,11,2,3).forEach { tool ->
                     sections[tool]?.let { Text(it,Modifier.padding(top=12.dp),style=MaterialTheme.typography.titleMedium) }
                     Surface(onClick={if(tool==9) r.labOrigin=0; if(tool==7) r.rawOrigin=0; r.page=tool}, shape=MaterialTheme.shapes.large,color=colors.surfaceContainerLow) {
                         Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
                             Surface(shape=CircleShape,color=colors.secondaryContainer) {
-                                Text(listOf("","IQ","RX","I/O","Hz","FM","","REC","","DSP","MON","IP","SAT","SUB")[tool],Modifier.padding(13.dp),fontFamily=FontFamily.Monospace)
+                                Text(listOf("","IQ","RX","I/O","Hz","FM","","REC","","DSP","MON","IP","SAT","SUB","TV")[tool],Modifier.padding(13.dp),fontFamily=FontFamily.Monospace)
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(titles[tool],style=MaterialTheme.typography.titleMedium)
@@ -176,7 +176,7 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
                         if (r.metrics.isNotBlank()) Text(r.metrics,style=MaterialTheme.typography.bodySmall)
                         if(r.busy) MeterLine(r)
                         if (r.busy && r.owner == 4 && r.progress > 0f) LinearProgressIndicator(progress={r.progress},modifier=Modifier.fillMaxWidth())
-                        else if (r.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else if (r.busy && page!=14) LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                 }
                 if (r.busy) Button({r.tuner.disarm();r.stop=true},Modifier.fillMaxWidth()) { Text("停止") }
@@ -198,6 +198,7 @@ private fun Toolbox(r: Radio, usb: (() -> Unit) -> Unit) {
                     11 -> LinkScreen(r,usb)
                     12 -> SatelliteScreen(r,usb)
                     13 -> SubScreen(r)
+                    14 -> TvScreen(r,usb)
                 }
             }
         }

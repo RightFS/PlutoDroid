@@ -1,0 +1,13 @@
+dtmb-sdr, Copyright (c) 2026 Ning, MIT. See dtmb-LICENSE.txt.
+https://github.com/ningzichun/dtmb-sdr/tree/2cc94c012128d6fa3e8d6de456b3bb57e51990a9
+
+FFTW 3.3.10, Copyright (c) 2003, 2007-14 Matteo Frigo
+and Massachusetts Institute of Technology. GPL-2.0-or-later.
+See fftw-COPYING.txt. Source https://www.fftw.org/fftw-3.3.10.tar.gz
+Android build instructions in tools/build-dtmb.sh.
+
+LibVLC for Android, VideoLAN and contributors, LGPL-2.1.
+Unmodified org.videolan.android:libvlc-all:3.7.8
+See VideoLAN-LGPL-2.1.txt. Source and build instructions
+https://code.videolan.org/videolan/vlc-android
+https://code.videolan.org/videolan/vlc

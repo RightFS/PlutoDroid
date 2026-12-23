@@ -37,6 +37,7 @@ class Radio(val app: Application) : AndroidViewModel(app) {
 
     var endpoint by mutableStateOf(app.endpoint())
     val extras=ReceiverTools(this)
+    val television=Television(this)
     internal fun runTask(action: () -> Unit) {
         if (busy) return
         rf.begin()

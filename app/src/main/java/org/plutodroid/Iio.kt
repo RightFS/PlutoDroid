@@ -199,7 +199,12 @@ class Iio(private val bus: Transport,val rf:RfState,var tool:RfTool?) : TxPort {
                     restoreDivider = true
                     write(rx, rateAttr, streamRate.toString())
                 }
-                set("INPUT voltage0 rf_bandwidth", if (sweep != null) streamRate.toString() else maxOf(1000000,decodeRate*2).toString())
+                val bandwidth=when {
+                    selected==RfTool.TV -> 8000000
+                    sweep!=null -> streamRate
+                    else -> maxOf(1000000,decodeRate*2)
+                }
+                set("INPUT voltage0 rf_bandwidth",bandwidth.toString())
                 actual = readTuned(frequency)
             }
             if(frequency==null) actual=rf.caps.hz

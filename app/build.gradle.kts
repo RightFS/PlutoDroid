@@ -13,8 +13,8 @@ android {
         testInstrumentationRunner = "org.plutodroid.ArchiveCheck"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.16.0"
+        versionCode = 14
+        versionName = "0.17.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -22,6 +22,8 @@ android {
     sourceSets["main"].jniLibs.srcDir("build/decoder/libs")
     sourceSets["main"].jniLibs.srcDir("build/audio")
     sourceSets["main"].jniLibs.srcDir("build/dvb-libs")
+    sourceSets["main"].jniLibs.srcDir("build/tv-libs")
+    sourceSets["main"].assets.srcDir("build/tv-data")
 }
 val decoder by tasks.registering(Exec::class) {
     inputs.files("../tools/build-decoder.sh","../tools/disable-rtltcp-output.patch","../tools/generic-remote-timing.patch")
@@ -31,6 +33,7 @@ val decoder by tasks.registering(Exec::class) {
 }
 tasks.named("preBuild") { dependsOn(decoder) }
 dependencies {
+    implementation("org.videolan.android:libvlc-all:3.7.8")
     implementation("androidx.concurrent:concurrent-futures:1.2.0")
     implementation(platform("androidx.compose:compose-bom:2026.03.00"))
     implementation("androidx.activity:activity-compose:1.13.0")
@@ -53,3 +56,10 @@ val dvb by tasks.registering(Exec::class) {
     commandLine("bash","../tools/build-dvb.sh")
 }
 tasks.named("preBuild") { dependsOn(dvb) }
+val dtmb by tasks.registering(Exec::class) {
+    inputs.files("../tools/build-dtmb.sh","../tools/dtmb-pipe.cpp")
+    outputs.dirs("build/tv-libs","build/tv-data")
+    environment("ANDROID_HOME",android.sdkDirectory)
+    commandLine("bash","../tools/build-dtmb.sh")
+}
+tasks.named("preBuild") { dependsOn(dtmb) }

@@ -40,6 +40,7 @@ fun rfTool(page:Int,talk:Boolean=false)=when(page) {
     2,11 -> RfTool.TEST
     10 -> RfTool.MONITOR
     12 -> RfTool.SAT
+    14 -> RfTool.TV
     4 -> RfTool.SWEEP
     5 -> if(talk) RfTool.TALK else RfTool.RADIO
     7 -> RfTool.RAW

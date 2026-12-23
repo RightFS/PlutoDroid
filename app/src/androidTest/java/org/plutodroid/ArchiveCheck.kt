@@ -15,6 +15,12 @@ class ArchiveCheck:Instrumentation() {
     override fun onStart() {
         val result=Bundle()
         try {
+            if(fixtureName.startsWith("dtmb-")) {
+                verifyTv()
+                result.putString("stream","PASS DTMB IQ, profile, MPEG-TS and services")
+                finish(-1,result)
+                return
+            }
             if(fixtureName.startsWith("dvb-")) {
                 verifyDvb()
                 result.putString("stream","PASS DVB-S and DVB-S2, 12-bit IQ to MPEG TS")
@@ -27,6 +33,39 @@ class ArchiveCheck:Instrumentation() {
         } catch(t:Throwable) {
             result.putString("stream",t.stackTraceToString())
             finish(0,result)
+        }
+    }
+    private fun verifyTv() {
+        val ctx=targetContext
+        val tree=checkNotNull(Archive(ctx).use{it.location})
+        fun get(ext:String):ByteArray {
+            val file=Docs.buildDocumentUriUsingTree(tree,Docs.getTreeDocumentId(tree)+"/"+fixtureName+ext)
+            return checkNotNull(ctx.contentResolver.openInputStream(file)).use{it.readBytes()}
+        }
+        val ts=get(".ts")
+        check(probeTv(ctx,List(32){ByteArray(131072)},420){false}==null)
+        // Cancelling a live pipe interrupts the diagnostic reader on Android.
+        val stop=java.util.concurrent.atomic.AtomicBoolean()
+        TvPipeline(ctx,DtmbMode(595,10),false,stop::get){_,_->}.use { pipe ->
+            check(pipe.feed(ByteArray(131072)))
+            stop.set(true)
+            Thread.sleep(250)
+        }
+        for((ext,expected) in listOf(".iq" to DtmbMode(595,10),".ofdm" to DtmbMode(420,22))) {
+            val input=get(ext)
+            val chunks=(input.indices step 131072).map{input.copyOfRange(it,minOf(it+131072,input.size))}
+            val mode=probeTv(ctx,chunks.take(32),420){false}
+            check(mode==expected){"detected $mode"}
+            val out=java.io.ByteArrayOutputStream()
+            TvPipeline(ctx,checkNotNull(mode),false,{false}){b,n->out.write(b,0,n)}.use { pipe ->
+                for(chunk in chunks) if(!pipe.feed(chunk)) break
+            }
+            val data=out.toByteArray()
+            check(data.size>=188*100 && data.size%188==0){"TS size ${data.size}"}
+            check(data.contentEquals(ts.copyOf(data.size))){"DTMB payload mismatch, ${data.size} bytes"}
+            val guide=TvGuide()
+            for(i in data.indices step 188) guide.feed(data,i)
+            check(guide.programs.map{it.id}==listOf(41,42) && guide.named){guide.programs.toString()}
         }
     }
     private fun verifyDvb() {

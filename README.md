@@ -1,6 +1,6 @@
 # PlutoDroid
 
-Android 原生 PlutoSDR 工具箱 · 0.16.0 · GPL-2.0-or-later
+Android 原生 PlutoSDR 工具箱 · 0.17.0 · GPL-2.0-or-later
 
 [首页](docs/home.png) · [设备树](docs/device.png) · [硬件测试](docs/test.png) · [实时接收](docs/live.png) · [样本回放](docs/replay.png)
 
@@ -15,6 +15,21 @@ rtl_433 默认监听 433.92 MHz，接收设置中可改频率和单个协议编�
 首页「连接设置」默认使用 USB。选择网络时填设备主机名或 IPv4 地址和 IIOD 端口（默认 30431），点「使用网络并连接」。地址会在尝试连接前保存，所有工具沿用同一连接方式。断线不会自动切换到另一台设备。需要切回时点「切回 USB」。只支持传统 IIOD 文本协议，无加密或身份验证，请使用可信局域网。
 
 「连接与吞吐」按设备当前速率或指定的 4–28 MS/s 读取 10 秒，统计有效 IQ 载荷、全零和削顶比例。每对 IQ 传输 4 字节，28 MS/s 对应 896 Mbps，另有协议开销。可选档位不保证设备与链路支持。指定速率后会尝试恢复设备配置。网络权限用于 TCP，连接设备前台服务也声明了 CHANGE_NETWORK_STATE，不修改手机网络设置。
+
+## DTMB 地面电视（实验性）
+
+接好 UHF 电视天线，在「连接与吞吐」确认链路能持续接收 10 MS/s，再进入「地面电视」。选择区域并点「自动搜台」，点节目卡片播放，停止后可换台。通过「射频」独立调整接收增益。也可直接「打开 TS」选择本地 188 字节包的 MPEG-TS 文件并选台播放。
+
+| 预设 | 中心频率（MHz） |
+| --- | --- |
+| [深圳参考频表](https://www.weixingcanshu.com/dtmb/guangdong/shenzhen/channel.html) | 474、506、554、562、666、674 |
+| [香港通讯办频表](https://www.ofca.gov.hk/filemanager/ofca/tc/content_1087/tv_frequency_digital_tc.pdf) | 482、522、538、586、602 |
+| 深港 | 两组频点合并 |
+| UHF | 474–698，每 8 MHz 一步 |
+
+预设仅作为搜索候选，深圳 562 MHz 待实测确认。实际覆盖与发射站、地形和天线有关。自定支持 1–64 个中心频率，可手动指定 PN420、595 或 945 及系统信息序号 3–24。搜台读取 PAT、PMT 和 SDT，按频点保存电视节目。未收到节目时保留该频点的旧记录。加密节目不可播放。AVS 系列可能只能识别节目，无法显示画面。
+
+接收使用 8 MHz 射频带宽、10 MS/s 复采样，纯 IQ 数据约 40 MB/s（320 Mbps），建议使用高速局域网。使用 [dtmb-sdr](https://github.com/ningzichun/dtmb-sdr/tree/2cc94c012128d6fa3e8d6de456b3bb57e51990a9) 和 [FFTW](https://www.fftw.org/) 在本机解调，通过管道将 TS 送给 [LibVLC](https://code.videolan.org/videolan/vlc-android)。排队缓冲最多约 1.57 秒。链路丢样或手机解调速度持续偏低时，即使能搜到台也可能卡顿或无法播放。
 
 ## 多频监听与高级触发
 
@@ -140,7 +155,7 @@ rtl_433 默认监听 433.92 MHz，接收设置中可改频率和单个协议编�
 
 ## 构建
 
-使用 JDK 21、Android SDK 36、NDK 28.2.13676358、SDK CMake 3.22.1、Git 和 Bash。设置 ANDROID_HOME 或 local.properties 的 sdk.dir。首次构建需要访问 GitHub、Google Maven 和 Maven Central。
+使用 JDK 21、Android SDK 36、NDK 28.2.13676358、SDK CMake 3.22.1、Git 和 Bash。设置 ANDROID_HOME 或 local.properties 的 sdk.dir。首次构建需要访问 GitHub、www.fftw.org、Google Maven 和 Maven Central。
 
 ```sh
 ./gradlew :app:assembleDebug
@@ -162,6 +177,8 @@ python3 -m venv /tmp/plutodroid-venv
 启动桥后重新进入首页。结束时先在 App 中停止采样，再用 Ctrl+C 结束桥，并运行 `adb -s emulator-5554 shell run-as org.plutodroid rm -f bridge.key` 清理临时密钥。
 
 ## 验证
+
+DTMB 回环测试需要已授权 Documents/PlutoDroid 目录的 arm64 模拟器、FFmpeg（含 libx264）、NumPy 和 SciPy，首次运行前先完成一次联网构建。执行 `bash tools/check-dtmb.sh emulator-5554`，将序列号换成实际模拟器，可用 PYTHON 指定解释器。测试合成双节目 TS、PN595 单载波 4QAM 和 PN420 多载波 64QAM 的 IQ，检查空信号、参数识别、恢复的 TS 字节和节目表。此测试不验证实际广播覆盖或实时解调能力。
 
 - 在 Mac + API 31 arm64 模拟器上通过调试桥读取真实 Rev.C 板的 4 个 IIO 设备。默认档使用 4 MS/s 经 FPGA 八倍抽取到 500 kS/s。窄档再经软件二倍抽取。正常停止后复核原 RX LO、采样率、带宽和增益模式。该结果不证明无丢样。
 - 真实 433.92 MHz 短测没有解出有效广播。独立回放 [Acurite 样本](https://github.com/merbanan/rtl_433_tests/tree/38fe4dabbe6e7646941f0e0802bf886796e3fc74/tests/acurite/Acurite_3-in-1/02) 转换的 CS16，App 显示 1 台设备、2 条报文，ID 7992。通过 `tools/check-decoder.sh emulator-5554` 可复测命令行解码。
